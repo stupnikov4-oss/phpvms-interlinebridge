@@ -16,7 +16,7 @@ final class Meta
 
     public const TITLE = 'Interline Bridge';
 
-    public const VERSION = '1.0.0';
+    public const VERSION = '1.0.1';
 
     /** Namespace of the views: view('interlinebridge::...'). */
     public const VIEWS = 'interlinebridge';
