@@ -1,0 +1,15 @@
+{
+    "name": "InterlineBridge",
+    "alias": "interlinebridge",
+    "description": "Interline Bridge for phpVMS - partner freight of the Interline Bridge on your flights: claimed at the booking, delivered by the accepted report.",
+    "keywords": ["interline", "bridge", "cargo", "freight"],
+    "version": "1.0.0",
+    "active": 1,
+    "order": 0,
+    "providers": [
+        "Modules\\InterlineBridge\\Providers\\InterlineBridgeServiceProvider"
+    ],
+    "aliases": {},
+    "files": [],
+    "requires": []
+}

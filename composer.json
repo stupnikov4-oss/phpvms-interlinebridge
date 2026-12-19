@@ -1,0 +1,21 @@
+{
+    "name": "aircrewcentral/phpvms-interlinebridge",
+    "description": "Interline Bridge for phpVMS 7 - partner freight of the Interline Bridge on your flights.",
+    "type": "phpvms-module",
+    "license": "MIT",
+    "homepage": "https://github.com/stupnikov4-oss/phpvms-interlinebridge",
+    "support": {
+        "issues": "https://github.com/stupnikov4-oss/phpvms-interlinebridge/issues"
+    },
+    "extra": {
+        "laravel": {
+            "providers": [],
+            "aliases": {}
+        }
+    },
+    "autoload": {
+        "psr-4": {
+            "Modules\\InterlineBridge\\": ""
+        }
+    }
+}
