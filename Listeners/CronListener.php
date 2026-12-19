@@ -10,8 +10,9 @@ use Modules\InterlineBridge\Support\Meta;
 /**
  * THE CLOCK: the cron of phpVMS.
  *
- *   every hour          one full run: bookings, reports and lots are brought in line with the Bridge, what became
- *                       of the pieces we hold is read, once a day our network, and what waits at our gateways;
+ *   every hour          one full run: our network is read (our own page; once a day the names of the members
+ *                       too), bookings, reports and lots are brought in line with the Bridge, what became of the
+ *                       pieces we hold is read, and what waits at our gateways;
  *   every five minutes  nothing at all - unless a request the Bridge has not answered is due again, or a run after
  *                       a page could not finish. Then one short run.
  * Switched off in the settings - nothing leaves the site.
