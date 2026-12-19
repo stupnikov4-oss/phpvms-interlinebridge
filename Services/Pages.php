@@ -503,7 +503,7 @@ class Pages
                 if (empty($s['net_known'])) {
                     $add('warn', 'Our network has not been read from the Bridge yet: the site takes no partner freight.', 'Press "Read the network now"');
                 } elseif ($at && time() - $at > 2 * 86400) {
-                    $add('warn', 'Our network was last read from the Bridge '.(int) floor((time() - $at) / 86400).' days ago; it is read once a day by the cron of phpVMS.',
+                    $add('warn', 'Our network was last read from the Bridge '.(int) floor((time() - $at) / 86400).' days ago; it is read every hour by the cron of phpVMS.',
                         'Check that the cron of phpVMS runs; press "Read the network now"');
                 }
                 $net = is_array($s['net'] ?? null) ? $s['net'] : [];

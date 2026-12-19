@@ -237,13 +237,18 @@ class Freight
             if ($this->api->ready()) {
                 $this->who($follow);
                 if ($this->report['stopped'] === '' && $this->me !== '') {
-                    /* our network: once a day in the hourly run - and in a run after a page while there is none to go
-                       by at all (the first booking after the key was stored), that one not more often than once in
-                       ten minutes: a Bridge that shows no page of ours is not asked at every click */
+                    /* our network. The hourly run reads it before it looks at the bookings: everything - the names of
+                       the members too - once a day, and our own page alone in the hours between (1.0.1: the network
+                       and the give-back time are changed on the Connection page at any moment, and the site follows
+                       within the hour). A run after a page reads it only while there is none to go by at all (the
+                       first booking after the key was stored), and that not more often than once in ten minutes: a
+                       Bridge that shows no page of ours is not asked at every click */
                     if ($this->net->due() && ($follow || (!$this->net->known() && $this->mayTryNet())) && $this->time()) {
                         if ($this->net->refresh($this->deadline) === null) {
                             $this->log('warning', 'our network could not be read from the Bridge; the stored one stays');
                         }
+                    } elseif ($follow && $this->net->oursDue() && $this->time()) {
+                        $this->net->refreshOurs($this->deadline);
                     }
                     if ($this->settings->on('claim')) {
                         $this->pick($onlyUser);
@@ -902,7 +907,8 @@ class Freight
         if ($this->report['stopped'] === '') {
             $this->followHeld();
         }
-        /* while partner freight is on our hands, the give-back time has to be the one the Bridge goes by now - after
+        /* while partner freight is on our hands, the give-back time has to be the one the Bridge goes by now: when
+           the reading at the start of this run did not come through, our page is asked for once more - after
            everything that looks after the freight itself, and only when the hour has time for it */
         if ($this->report['stopped'] === '' && $this->holds() && $this->net->oursDue() && $this->time()) {
             $this->net->refreshOurs($this->deadline);
@@ -1304,7 +1310,8 @@ class Freight
             'member' => $me === null ? null : $me['code'], 'member_name' => $me === null ? '' : $me['name'],
             'member_at' => $me === null ? null : BridgeParse::iso((int) $me['at']),
             'table' => Lot::ready(),
-            'lots' => [], 'pending' => 0, 'failing' => 0, 'networks_at' => BridgeParse::iso($this->net->at()),
+            /* when our network was last read: our own page is read every hour, the names of the members once a day */
+            'lots' => [], 'pending' => 0, 'failing' => 0, 'networks_at' => BridgeParse::iso($this->net->oursAt() ?: $this->net->at()),
             'last_request' => $this->api->lastRequest(),
             /* the network the site takes freight by, whether there is a reading to go by, and the pairs nobody can fly */
             'net' => $this->net->ours(), 'net_known' => $this->net->known(), 'unserved' => null, 'no_hold' => null,

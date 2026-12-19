@@ -16,14 +16,19 @@ use Modules\InterlineBridge\Support\Meta;
  * It is read from the open pages of the Bridge - the same answers its public crew pages read: /api/public/board
  * gives the names of the members, /api/public/crew/<code> gives the gateways of one member and the airports it
  * flies on to. No key is needed and none is sent; whose page is ours the site knows from the key (GET /me).
- * Two open requests once a day, made by the hourly run (and by "php artisan interline networks"), kept in
+ * Both pages are read once a day by the hourly run (and by "php artisan interline networks"); in the hours between
+ * the hourly run reads our own page alone (refreshOurs - one open request). Kept in
  * storage/app/interlinebridge/network.json.
+ *
+ * EVERY HOUR (1.0.1). The network is changed on the Connection page at any moment - a gateway added, an airport
+ * taken off - and the partners leave freight by it from that minute. Read once a day, the site went by yesterday's
+ * network until somebody pressed "Read the network now"; so our own page is read every hour, before the hourly run
+ * looks at the bookings.
  *
  * THE GIVE-BACK TIME. The same crew page names "giveback_hours" - after so many hours the Bridge takes a piece
  * the member claimed back when it was not delivered - and, for the pieces the member holds, the moment each one
- * goes back ("taken": id, "due"). A pilot is told a time by these, so both are kept with the reading. The
- * give-back time is set on the Connection page and can be changed there at any moment; while the site holds
- * partner freight its own crew page is therefore read again every hour (refreshOurs - one open request).
+ * goes back ("taken": id, "due"). A pilot is told a time by these, so both are kept with the reading, and both
+ * are as fresh as the network: read every hour.
  */
 class Network
 {
@@ -36,8 +41,8 @@ class Network
     public const MAX_AGE = 1209600;
 
     /**
-     * While the site holds partner freight, its own crew page is read again when its last reading is older than
-     * this (the hourly run asks; fifty minutes, so that a run a little early is not sent away till the next hour).
+     * Our own crew page is read again when its last reading is older than this (the hourly run asks; fifty
+     * minutes, so that a run a little early is not sent away till the next hour).
      */
     public const REFRESH_OURS = 3000;
 
@@ -159,7 +164,7 @@ class Network
         }
     }
 
-    /** Is it time to read the Bridge again: nothing read yet, the reading is a day old, or it holds no network for the key in use. */
+    /** Is it time to read everything again - the names of the members and our page: nothing read yet, the reading is a day old, or it holds no network for the key in use. */
     public function due(): bool
     {
         $at = $this->at();
@@ -168,8 +173,8 @@ class Network
     }
 
     /**
-     * Is it time to read our own crew page again. Asked by the hourly run only while the site holds partner
-     * freight; with no reading to add to, the answer is no - that reading comes first (due).
+     * Is it time to read our own crew page again. Asked by every hourly run (and by a run after a page that has
+     * just had a claim confirmed); with no reading to add to, the answer is no - that reading comes first (due).
      */
     public function oursDue(): bool
     {
