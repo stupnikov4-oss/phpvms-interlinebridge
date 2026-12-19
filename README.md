@@ -80,7 +80,7 @@ phpVMS reads it), in the weight unit of your site. With an aircraft chosen at th
 otherwise the smallest hold among the subfleets of the flight.
 
 Your **network** (gateways and the airports beyond them) and your **give-back time** are set on the Connection page
-of the Bridge, not in the module. The module reads them once a day; "Read the network now" reads them at once.
+of the Bridge, not in the module. The module reads them every hour; "Read the network now" reads them at once.
 
 A good way to start: switch the connection on, leave "take partner freight" off for a day, look at the page
 Interline freight and at the health check, then switch it on.
@@ -134,8 +134,8 @@ Notifications) stay pointed at your own Discord.
   in the header of the request; the open pages are read without it.
 
 How often: one short run after a booking, a removed booking or an accepted report; one run an hour (the cron of
-phpVMS); every five minutes only if a request is waiting to be repeated. The list of members and your network are
-read once a day; your own page once an hour while your pilots hold partner freight.
+phpVMS); every five minutes only if a request is waiting to be repeated. Your own page on the Bridge - your network
+and your give-back time - is read once an hour; the list of members once a day.
 
 ## A copy of your site
 

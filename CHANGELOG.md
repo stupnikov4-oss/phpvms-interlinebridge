@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.1 - 2026-12-19
+
+- Your network and your give-back time are read from the Bridge every hour, not once a day: what you change on
+  the Connection page of the Bridge reaches your site within the hour, and "Read the network now" is only needed
+  to see it at once. One open request an hour (your own page; no key is sent). The list of members is still read
+  once a day.
+- The hourly run reads the network before it looks at the bookings, so freight is taken by the network of that
+  hour.
+- "Our network was read" on the admin page and in `php artisan interline` shows the last reading of your own page.
+- To update from 1.0.0: delete the module in Admin - Modules WITHOUT "Remove all data", then upload the new zip.
+  The key, the settings and the freight stay.
+
 ## 1.0.0 - 2026-12-19
 
 First release.
