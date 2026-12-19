@@ -355,7 +355,7 @@ class Interline extends Command
     /**
      * Our network as the Bridge holds it this minute (GET /network) against the network the site takes freight by
      * (its last reading of our open crew page). A difference means the Connection page was changed after that
-     * reading (the site reads once a day). No freight is lost by it, but until the next reading the partners may
+     * reading (the site reads every hour). No freight is lost by it, but until the next reading the partners may
      * leave pieces the site does not take. Returns the number of notes (0 or 1).
      */
     protected function probeNetwork(?array $bridge, array $site, bool $known): int
@@ -389,7 +389,7 @@ class Interline extends Command
         }
         $this->out('    the Bridge: '.$line($bridge, '(anywhere)'));
         $this->out('    the site:   '.$line($site, '(nowhere)'));
-        $this->out('  note: the site takes freight only for the airports of the network it goes by; it reads the Bridge once a day - to read it now: php artisan interline networks');
+        $this->out('  note: the site takes freight only for the airports of the network it goes by; it reads the Bridge every hour - to read it now: php artisan interline networks');
 
         return 1;
     }
