@@ -176,7 +176,7 @@
         <div class="content">
           <h5>Our network on the Bridge</h5>
           @if(!$d['net_known'])
-            <p id="ib-network" data-known="0">Not read yet. It is read from the Bridge once the key is confirmed, and then once a day.</p>
+            <p id="ib-network" data-known="0">Not read yet. It is read from the Bridge once the key is confirmed, and then every hour.</p>
           @else
             <table class="ib-net" id="ib-network" data-known="1" style="width: 100%">
               @forelse($d['network'] as $g)
