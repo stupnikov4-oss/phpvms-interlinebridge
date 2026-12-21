@@ -246,6 +246,11 @@
               <p class="ib-note">The capacity is the cargo capacity of the subfleet, or else its largest cargo fare. Default {{ $d['limits']['share']['default'] ?? 50 }} %.</p>
             </div>
 
+            <div class="ib-switch" id="ib-show-names">
+              <label><input type="hidden" name="names" value="0"><input type="checkbox" name="names" value="1" @if($d['show']['names'] ?? false) checked @endif> Show pilot names in the freight lists</label>
+              <p class="ib-note">The page Interline freight lists what your airline carries now and what it has delivered. Off: each piece names its flight only. On: it also names the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page.</p>
+            </div>
+
             <button type="submit" class="btn btn-success">Save</button>
           </form>
         </div>
