@@ -15,8 +15,15 @@ member airline, and is free and open source (MIT).
 
 **For your pilots**
 
-- A page **Interline freight** (in the menu of the site while the connection is on): what waits at your gateways,
-  which of your flights carry it, what the pilot carries now and by when it has to be flown, what he delivered.
+- A page **Interline freight** (in the menu of the site while the connection is on). Each gateway is one line: the
+  shipments waiting there, their weight, how many of its destinations they are for. Open it to see the
+  destinations and the flights of yours that take the freight there; the gateway the pilot stands at is open from
+  the start. Only destinations with freight waiting are listed; all of them are one click away.
+- Every gateway has a page of its own, for example `/interlinebridge/gateway/PANC` - a link to put in a briefing or
+  in your Discord.
+- On the same page: what the pilot carries now and by when it has to be flown, his last deliveries, and for the
+  whole airline - what it carries now and what it has delivered. Pilots are named in those two lists only if you
+  choose so (Settings).
 - On the page of a flight: the freight on board, or that partner freight may be waiting for this flight.
 - In the list of bookings: one line per flight that carries partner freight.
 - A piece is claimed at the booking and delivered when the report is accepted. Landed at an alternate: the piece
@@ -74,6 +81,7 @@ administrator. Freight is not taken yet: that is the next switch.
 | Flights that carry partner freight | **Cargo flights only** (phpVMS flight types F, A, H, M, Q, R, L) or **every flight whose aircraft has a cargo hold**. |
 | Airlines that carry partner freight | Tick the airlines of your site that take part. None ticked: all of them. |
 | Share of the cargo hold | Partner freight may take up to this share of the cargo capacity of the aircraft (10 to 100 %, default 50 %). |
+| Show pilot names in the freight lists | Off (default): the lists of what your airline carries and has delivered name the flight only. On: they also name the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page. |
 
 The cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
 phpVMS reads it), in the weight unit of your site. With an aircraft chosen at the booking, that aircraft counts;
@@ -135,7 +143,8 @@ Notifications) stay pointed at your own Discord.
 
 How often: one short run after a booking, a removed booking or an accepted report; one run an hour (the cron of
 phpVMS); every five minutes only if a request is waiting to be repeated. Your own page on the Bridge - your network
-and your give-back time - is read once an hour; the list of members once a day.
+and your give-back time - is read once an hour; the list of members once a day. The hourly run reads the waiting
+lists of up to 12 gateways; a larger network is read in turn, the list read longest ago first.
 
 ## A copy of your site
 
