@@ -2,6 +2,7 @@
 
 namespace Modules\InterlineBridge\Services;
 
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Modules\InterlineBridge\Models\Lot;
 use Modules\InterlineBridge\Support\Meta;
@@ -17,7 +18,10 @@ use Modules\InterlineBridge\Support\Meta;
  * A PAGE NEVER FALLS BECAUSE OF THIS. Every public method swallows whatever goes wrong and answers "nothing to
  * show".
  *
- * NO PILOT IS NAMED. The rows carry freight, airports, flights and airlines - never a pilot's name or id.
+ * NO PILOT IS NAMED, with one exception the administrator has to switch on himself (Settings: "names"): then the
+ * page of the pilots - a page only signed-in pilots of the airline open - names the pilot beside the freight the
+ * airline carries and has delivered, by his pilot ID and his name the way phpVMS shows it to other pilots. Every
+ * other row everywhere carries freight, airports, flights and airlines - never a pilot's name or id.
  */
 class Pages
 {
@@ -48,6 +52,15 @@ class Pages
 
     /** No more flights than this are named for one pair of airports on the page of the pilots. */
     public const MAX_FLIGHTS = 8;
+
+    /** No more pieces than this are listed among the freight the airline carries now. */
+    public const MAX_CLAIMED = 50;
+
+    /** No more pieces than this are listed among the freight the airline has delivered. */
+    public const MAX_DELIVERED = 20;
+
+    /** The deliveries of so many days are summed apart from all of them. */
+    public const RECENT_DAYS = 30;
 
     /**
      * Kept for the length of one page (one PHP process on the site), whoever asks: a page includes its small
@@ -237,15 +250,29 @@ class Pages
     /* ================================================================== the page of the pilots */
 
     /**
-     * Everything the page of the pilots shows, read once:
+     * Everything the page of the pilots shows, read once.
+     *
+     * $opt['gateway'] - the page of ONE gateway (its address ends with the code of the gateway); without it the
+     * page lists every gateway. $opt['all'] - on the page of one gateway: every airport we fly freight to from
+     * there, not only those something waits for.
      * [
      *   'on' => true,           the connection to the Bridge is on
      *   'auto' => true,         a booking takes the freight by itself
      *   'member' => ['code' => 'ABC', 'name' => '...'],   our airline on the Bridge ('' - not known)
      *   'hours' => 168, 'hours_words' => '7 days',        our give-back time, or null and ''
-     *   'gateways' => [[
+     *   'gateway' => 'PANC',    the gateway this page is of; null - the page of all of them
+     *   'unknown' => '',        a gateway the address asked for that is not ours (the page then lists them all)
+     *   'all' => false,         the page of one gateway lists every airport, not only those freight waits for
+     *   'network' => 3,         the gateways of our network, whether or not a flight leaves them
+     *   'gateways_n' => 2,      of them those a pilot can fly freight out of (the lines of the page of all gateways)
+     *   'gateways' => [[        a gateway a pilot can fly freight out of (the gateway of the page - whatever it is)
      *       'gw' => 'PANC', 'gw_city' => 'Anchorage', 'as_of' => unix time or null (never read),
-     *       'lanes' => [[
+     *       'here' => true,     the pilot stands at this airport now
+     *       'open' => true,     listed open: the page is of this gateway, it is the only one, or the pilot stands there
+     *       'sum' => ['n', 'pcs', 'kg', 'lb'],    everything that waits there for the airports a pilot can fly to
+     *       'lanes_n' => 3,     the airports a flight of ours goes to from there
+     *       'lanes_waiting' => 2,                 of them those freight waits for
+     *       'lanes' => [[       the airports freight waits for; with 'all' - every one of lanes_n
      *           'to' => 'PAOM', 'to_city' => 'Nome',
      *           'pieces' => [[what, kg, lb, pcs, shc, from, since (unix time the piece was left, or null)]],
      *           'sum' => ['n', 'pcs', 'kg', 'lb'],
@@ -256,15 +283,31 @@ class Pages
      *   'mine' => [piece...],   what this pilot carries now: + at, at_city, gw, flight (ident), flight_id, due (see due())
      *   'lost' => [gone...],    what his standing bookings carry no more
      *   'lately' => [[what, kg, lb, pcs, shc, from, gw, to, to_city, at (unix time)]],   his last deliveries
+     *   'names' => false,       the administrator lets the two lists below name the pilot
+     *   'claimed' => [[         what the whole airline carries now; the piece the Bridge takes back first comes first
+     *       what, kg, lb, pcs, shc, from, gw, gw_city, at, at_city, to, to_city, confirmed, arrived (it stands at
+     *       its destination, the Bridge is being told), leaving (its booking is gone, it is being given back),
+     *       flight (ident), flight_id, due, mine (this pilot's own),
+     *       pilot (null, or with 'names': ['ident' => 'ABC0007', 'name' => 'Jane D'])]],
+     *   'claimed_sum' => ['n', 'pcs', 'kg', 'lb'],   of everything the airline carries now
+     *   'claimed_more' => 0,    pieces carried now that are not among the rows
+     *   'delivered' => [[what, kg, lb, pcs, shc, from, gw, to, to_city, at, flight (ident), flight_id, mine, pilot]],
+     *                           the last deliveries of the whole airline, newest first
+     *   'delivered_sum' => ['all' => ['n', 'pcs', 'kg', 'lb'], 'recent' => the same of the last 'days' days, 'days' => 30],
      * ]
-     * A lane is a pair "gateway > airport" of our network; it is listed with nothing waiting too - a pilot sees
-     * where freight may turn up. $user null - a visitor: no 'mine', 'lost', 'lately', no 'booked'.
+     * A lane is a pair "gateway > airport" of our network a flight of ours can be booked for; one without such a
+     * flight is the administrator's business (his health check names it) and is not listed here. $user null - a
+     * visitor: no 'mine', 'lost', 'lately', no 'booked', and nobody is named whatever the administrator chose.
      */
-    public function board($user = null): array
+    public function board($user = null, array $opt = []): array
     {
+        $zero = ['n' => 0, 'pcs' => 0, 'kg' => 0, 'lb' => 0];
         $out = [
             'on' => false, 'auto' => false, 'member' => ['code' => '', 'name' => ''], 'hours' => null, 'hours_words' => '',
+            'gateway' => null, 'unknown' => '', 'all' => false, 'network' => 0, 'gateways_n' => 0,
             'gateways' => [], 'mine' => [], 'lost' => [], 'lately' => [],
+            'names' => false, 'claimed' => [], 'claimed_sum' => $zero, 'claimed_more' => 0,
+            'delivered' => [], 'delivered_sum' => ['all' => $zero, 'recent' => $zero, 'days' => self::RECENT_DAYS],
         ];
         try {
             $out['on'] = $this->settings->on('enabled');
@@ -282,6 +325,16 @@ class Pages
             $uid = $user ? (int) $user->id : 0;
             $net = $this->net->ours();
             ksort($net);
+            $out['network'] = count($net);
+            $ask = self::gatewayCode($opt['gateway'] ?? null);
+            if ($ask !== '' && isset($net[$ask])) {
+                $out['gateway'] = $ask;
+            } else {
+                $out['unknown'] = $ask;
+            }
+            $one = $out['gateway'];
+            $out['all'] = $one !== null && !empty($opt['all']);
+            $here = $user ? self::gatewayCode($user->curr_airport_id ?? null) : '';
             $waiting = $this->freight->waitingNow();
             $icaos = array_keys($net);
             foreach ($net as $list) {
@@ -294,11 +347,17 @@ class Pages
                 $list = array_values((array) $list);
                 sort($list);
                 $g = $waiting['gateways'][$gw] ?? null;
-                $row = ['gw' => $gw, 'gw_city' => $this->city($gw), 'as_of' => $g ? (int) $g['at'] : null, 'lanes' => []];
+                $row = ['gw' => $gw, 'gw_city' => $this->city($gw), 'as_of' => $g ? (int) $g['at'] : null, 'here' => $here !== '' && $here === $gw, 'open' => false,
+                    'sum' => $zero, 'lanes_n' => 0, 'lanes_waiting' => 0, 'lanes' => []];
+                $listed = $one === null || $one === $gw;
                 foreach ($list as $a) {
-                    $lane = ['to' => (string) $a, 'to_city' => $this->city((string) $a), 'pieces' => [], 'sum' => ['n' => 0, 'pcs' => 0, 'kg' => 0, 'lb' => 0],
-                        'flights' => array_slice($flights[$gw.' > '.$a] ?? [], 0, self::MAX_FLIGHTS),
-                        'more_flights' => max(0, count($flights[$gw.' > '.$a] ?? []) - self::MAX_FLIGHTS)];
+                    $a = (string) $a;
+                    $can = $flights[$gw.' > '.$a] ?? [];
+                    if (!$can) {
+                        continue;   // no flight to book: nothing a pilot can do about this airport
+                    }
+                    $lane = ['to' => $a, 'to_city' => $this->city($a), 'pieces' => [], 'sum' => $zero,
+                        'flights' => array_slice($can, 0, self::MAX_FLIGHTS), 'more_flights' => max(0, count($can) - self::MAX_FLIGHTS)];
                     foreach ($g ? $g['pieces'] : [] as $p) {
                         if ($p['dest'] !== $a) {
                             continue;
@@ -310,6 +369,9 @@ class Pages
                         if ($lane['to_city'] === '' && $p['dest_name'] !== '') {
                             $lane['to_city'] = (string) $p['dest_name'];
                         }
+                        if (!$listed) {
+                            continue;
+                        }
                         $lane['pieces'][] = [
                             'what' => $this->what($p['what']), 'kg' => (int) $p['kg'], 'lb' => (int) $p['lb'], 'pcs' => max(1, (int) $p['pcs']),
                             'shc' => $this->codes((array) $p['shc']),
@@ -317,9 +379,31 @@ class Pages
                             'since' => is_int($p['handed']) && $p['handed'] > 0 ? $p['handed'] : null,
                         ];
                     }
-                    $row['lanes'][] = $lane;
+                    $row['lanes_n']++;
+                    if ($lane['sum']['n'] > 0) {
+                        $row['lanes_waiting']++;
+                        foreach ($zero as $k => $none) {
+                            $row['sum'][$k] += $lane['sum'][$k];
+                        }
+                    }
+                    if ($listed && ($lane['sum']['n'] > 0 || $out['all'])) {
+                        /* the holds are asked for only where the flights are named: a large network has hundreds of pairs */
+                        foreach ($lane['flights'] as $i => $f) {
+                            $lane['flights'][$i] = ['id' => $f['id'], 'ident' => $f['ident'], 'booked' => $f['booked'],
+                                'hold_kg' => $this->freight->holdOf((string) $f['id'], (int) $f['airline_id'])];
+                        }
+                        $row['lanes'][] = $lane;
+                    }
                 }
-                $out['gateways'][] = $row;
+                if ($row['lanes_n'] > 0) {
+                    $out['gateways_n']++;
+                }
+                if ($listed && ($row['lanes_n'] > 0 || $one === $gw)) {
+                    $out['gateways'][] = $row;
+                }
+            }
+            foreach ($out['gateways'] as $i => $row) {
+                $out['gateways'][$i]['open'] = $one !== null || $out['gateways_n'] === 1 || $row['here'];
             }
             if ($uid > 0) {
                 $held = $this->held($uid);
@@ -361,6 +445,90 @@ class Pages
         } catch (\Throwable $e) {
             /* the page shows what it has */
         }
+        try {
+            if (Lot::ready()) {
+                $out = $this->airline($out, $user ? (int) $user->id : 0);
+            }
+        } catch (\Throwable $e) {
+            /* the page shows what it has: the lists of the airline are left out */
+            $out['names'] = false;
+            $out['claimed'] = [];
+            $out['claimed_sum'] = $zero;
+            $out['claimed_more'] = 0;
+            $out['delivered'] = [];
+            $out['delivered_sum'] = ['all' => $zero, 'recent' => $zero, 'days' => self::RECENT_DAYS];
+        }
+
+        return $out;
+    }
+
+    /**
+     * A gateway as an address names it: the code of an airport as the Bridge writes it (three or four letters
+     * and digits), in capitals. Anything else is no gateway: ''.
+     */
+    public static function gatewayCode($v): string
+    {
+        $v = is_string($v) ? strtoupper(trim($v)) : '';
+
+        return BridgeParse::isIcao($v) ? $v : '';
+    }
+
+    /**
+     * The two lists of the whole airline for the page of the pilots: what it carries now and what it delivered
+     * last, with the sums. A pilot is named only for a signed-in viewer and only when the administrator switched
+     * "names" on; the piece of the viewer himself is marked "mine" either way.
+     */
+    protected function airline(array $out, int $uid): array
+    {
+        $held = $this->freight->airlineHeld(self::MAX_CLAIMED);
+        $done = $this->freight->airlineDelivered(self::MAX_DELIVERED);
+        $out['names'] = $uid > 0 && $this->settings->show('names');
+        $out['claimed_sum'] = $held['sum'];
+        $out['claimed_more'] = (int) $held['more'];
+        $out['delivered_sum'] = $this->freight->airlineTotals(self::RECENT_DAYS);
+        $rows = array_merge($held['rows'], $done);
+        if (!$rows) {
+            return $out;
+        }
+        $icaos = [];
+        foreach ($rows as $p) {
+            $icaos[] = strtoupper((string) $p['dest']);
+            $icaos[] = strtoupper((string) $p['gateway']);
+            $icaos[] = strtoupper((string) ($p['at'] ?? ''));
+        }
+        $this->learn($icaos);
+        $idents = $this->flightIdents(array_column($rows, 'flight_id'));
+        /* a flight the site knows no more: the number of the report that brought the piece */
+        $flown = $this->reportIdents(array_column(array_filter($done, fn ($p) => !isset($idents[(string) $p['flight_id']])), 'pirep_id'));
+        $who = $out['names'] ? $this->pilots(array_column($rows, 'user_id')) : [];
+        foreach ($held['rows'] as $p) {
+            $dest = strtoupper((string) $p['dest']);
+            $gate = strtoupper((string) $p['gateway']);
+            $at = strtoupper((string) $p['at']);
+            $out['claimed'][] = [
+                'what' => $this->what($p['what']), 'kg' => (int) $p['kg'], 'lb' => (int) $p['lb'], 'pcs' => max(1, (int) $p['pcs']),
+                'shc' => $this->codes((array) $p['shc']), 'from' => $p['from'] !== '' ? $this->net->memberName((string) $p['from']) : '',
+                'gw' => $gate, 'gw_city' => $this->city($gate), 'at' => $at, 'at_city' => $this->city($at),
+                'to' => $dest, 'to_city' => $p['dest_name'] !== '' ? (string) $p['dest_name'] : $this->city($dest),
+                'confirmed' => (bool) $p['confirmed'], 'arrived' => (bool) $p['arrived'], 'leaving' => (bool) $p['leaving'],
+                'flight' => $idents[(string) $p['flight_id']] ?? '', 'flight_id' => (string) $p['flight_id'],
+                'due' => self::due(self::moment($p['fly_by'] ?? null)),
+                'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
+                'pilot' => $who[(int) $p['user_id']] ?? null,
+            ];
+        }
+        foreach ($done as $p) {
+            $dest = strtoupper((string) $p['dest']);
+            $out['delivered'][] = [
+                'what' => $this->what($p['what']), 'kg' => (int) $p['kg'], 'lb' => (int) $p['lb'], 'pcs' => max(1, (int) $p['pcs']),
+                'shc' => $this->codes((array) $p['shc']), 'from' => $p['from'] !== '' ? $this->net->memberName((string) $p['from']) : '',
+                'gw' => strtoupper((string) $p['gateway']), 'to' => $dest,
+                'to_city' => $p['dest_name'] !== '' ? (string) $p['dest_name'] : $this->city($dest), 'at' => $p['delivered_at'],
+                'flight' => $idents[(string) $p['flight_id']] ?? ($flown[(string) $p['pirep_id']] ?? ''), 'flight_id' => (string) $p['flight_id'],
+                'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
+                'pilot' => $who[(int) $p['user_id']] ?? null,
+            ];
+        }
 
         return $out;
     }
@@ -387,7 +555,7 @@ class Pages
             'unserved' => $s['unserved'] ?? null, 'no_hold' => $s['no_hold'] ?? null, 'lots' => [],
             'last' => $this->lastRequest($s['last_request'] ?? null),
             'airlines' => [], 'site_airlines' => [], 'flights' => (string) ($s['flights'] ?? 'cargo'),
-            'saved' => [], 'file' => (bool) ($s['file'] ?? false),
+            'saved' => [], 'show' => array_fill_keys(Settings::SHOWS, false), 'file' => (bool) ($s['file'] ?? false),
             'connection_url' => Meta::CONNECTION_URL, 'bridge_url' => Meta::BRIDGE_URL,
             'giveback' => $this->givebackFacts($s),
             'health' => $this->health(),
@@ -400,6 +568,9 @@ class Pages
             }
             $out['airlines'] = array_values((array) ($all['airlines'] ?? []));
             $out['saved'] = $this->settings->saved();
+            foreach (Settings::SHOWS as $k) {
+                $out['show'][$k] = $this->settings->show($k);
+            }
         } catch (\Throwable $e) {
             /* the page shows what it has */
         }
@@ -734,8 +905,9 @@ class Pages
 
     /**
      * The flights a pilot can book for every pair of our network: ['PANC > PAOM' => [['id', 'ident', 'booked',
-     * 'hold_kg'], ...]] - of the airlines and the kinds of flight the administrator chose, in the order of their
-     * numbers.
+     * 'hold_kg', 'airline_id'], ...]] - of the airlines and the kinds of flight the administrator chose, in the
+     * order of their numbers. The holds are not asked for here (null): board() asks for those of the pairs it lists
+     * and takes `airline_id` out again.
      */
     protected function flightsOf(array $net, int $userId): array
     {
@@ -766,7 +938,7 @@ class Pages
                 .((string) $r->route_code !== '' ? '/C.'.$r->route_code : '').((string) $r->route_leg !== '' ? '/L.'.$r->route_leg : '');
             $out[$gw.' > '.$arr][] = [
                 'id' => (string) $r->id, 'ident' => $ident, 'booked' => isset($mine[(string) $r->id]),
-                'hold_kg' => count($out[$gw.' > '.$arr] ?? []) < self::MAX_FLIGHTS ? $this->freight->holdOf((string) $r->id, (int) $r->airline_id) : null,
+                'hold_kg' => null, 'airline_id' => (int) $r->airline_id,
             ];
         }
 
@@ -787,6 +959,58 @@ class Pages
             }
         } catch (\Throwable $e) {
             /* the flights are shown without their numbers */
+        }
+
+        return $out;
+    }
+
+    /** [report id => 'ABC123'] - the flight numbers of the reports named, in one query. */
+    protected function reportIdents(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('strval', $ids), fn ($v) => $v !== '')));
+        $out = [];
+        if (!$ids) {
+            return $out;
+        }
+        try {
+            foreach (DB::table('pireps as p')->join('airlines as a', 'a.id', '=', 'p.airline_id')->whereIn('p.id', $ids)->get(['p.id', 'a.icao', 'p.flight_number']) as $r) {
+                if ((string) $r->flight_number !== '') {
+                    $out[(string) $r->id] = strtoupper((string) $r->icao).$r->flight_number;
+                }
+            }
+        } catch (\Throwable $e) {
+            /* the pieces are shown without a flight number */
+        }
+
+        return $out;
+    }
+
+    /**
+     * [user id => ['ident' => 'ABC0007', 'name' => 'Jane D']] - the pilots the way phpVMS itself shows them to
+     * other pilots: the pilot ID and the name with the family name cut to its first letter. Never an e-mail, never
+     * the full name. A pilot who cannot be read is left out - his piece is listed without a name.
+     */
+    protected function pilots(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($v) => $v > 0)));
+        $out = [];
+        if (!$ids) {
+            return $out;
+        }
+        try {
+            foreach (User::with('airline')->whereIn('id', $ids)->get() as $u) {
+                try {
+                    $ident = trim((string) $u->ident);
+                    $name = trim((string) $u->name_private);
+                } catch (\Throwable $e) {
+                    continue;
+                }
+                if ($ident !== '' || $name !== '') {
+                    $out[(int) $u->id] = ['ident' => $ident, 'name' => $name];
+                }
+            }
+        } catch (\Throwable $e) {
+            $out = [];
         }
 
         return $out;

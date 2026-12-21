@@ -22,6 +22,11 @@ use Modules\InterlineBridge\Support\Meta;
  *             whose aircraft has a cargo hold (a cargo fare, or the cargo capacity of the subfleet);
  *   share     percent of the cargo capacity of the aircraft partner freight may take on one flight.
  *
+ * What the pages show (it talks to nobody, so it holds with the connection off and on a copy of the site too):
+ *   names     the page of the pilots names the pilot beside the freight the airline carries and has delivered -
+ *             his pilot ID and his name the way phpVMS shows it to other pilots. Off - the flight is named,
+ *             never a pilot.
+ *
  * THE FILES, ALL OUTSIDE THE WEB FOLDER (storage/app/interlinebridge):
  *   settings.json  the switches and the choices. No secret in it - it may be read and copied;
  *   api.key        the API key, one line. Written by the administrator's page or by the command
@@ -65,6 +70,9 @@ class Settings
 
     public const SWITCHES = ['enabled', 'claim'];
 
+    /** What the pages show, as the administrator chose: off until he turns it on. */
+    public const SHOWS = ['names'];
+
     public const FLIGHTS = ['cargo', 'all'];
 
     /** Numbers an administrator may change, with [default, min, max]. */
@@ -86,6 +94,9 @@ class Settings
         foreach (self::SWITCHES as $k) {
             $out[$k] = false;
         }
+        foreach (self::SHOWS as $k) {
+            $out[$k] = false;
+        }
         foreach (self::LIMITS as $k => [$def]) {
             $out[$k] = $def;
         }
@@ -99,6 +110,9 @@ class Settings
                 foreach (self::SWITCHES as $k) {
                     $out[$k] = ($j[$k] ?? false) === true;
                 }
+                foreach (self::SHOWS as $k) {
+                    $out[$k] = ($j[$k] ?? false) === true;
+                }
                 foreach (self::LIMITS as $k => [$def, $min, $max]) {
                     if (isset($j[$k]) && is_int($j[$k])) {
                         $out[$k] = max($min, min($max, $j[$k]));
@@ -109,7 +123,7 @@ class Settings
             }
         } catch (\Throwable $e) {
             /* a file that cannot be read is a file that says "off" */
-            foreach (self::SWITCHES as $k) {
+            foreach (array_merge(self::SWITCHES, self::SHOWS) as $k) {
                 $out[$k] = false;
             }
         }
@@ -145,6 +159,12 @@ class Settings
     public function on(string $switch): bool
     {
         return in_array($switch, self::SWITCHES, true) && ($this->all()[$switch] ?? false) === true;
+    }
+
+    /** Does a page show this (SHOWS). Whatever is not plainly switched on is off. */
+    public function show(string $what): bool
+    {
+        return in_array($what, self::SHOWS, true) && ($this->all()[$what] ?? false) === true;
     }
 
     public function limit(string $name): int
@@ -415,6 +435,9 @@ class Settings
         $cur = $this->readJson(self::FILE) ?: [];
         $out = [];
         foreach (self::SWITCHES as $k) {
+            $out[$k] = array_key_exists($k, $in) ? ($in[$k] === true || $in[$k] === 1 || $in[$k] === '1' || $in[$k] === 'on') : (($cur[$k] ?? false) === true);
+        }
+        foreach (self::SHOWS as $k) {
             $out[$k] = array_key_exists($k, $in) ? ($in[$k] === true || $in[$k] === 1 || $in[$k] === '1' || $in[$k] === 'on') : (($cur[$k] ?? false) === true);
         }
         foreach (self::LIMITS as $k => [$def, $min, $max]) {

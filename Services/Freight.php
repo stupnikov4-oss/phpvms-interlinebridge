@@ -95,6 +95,9 @@ class Freight
     /** The flight types of phpVMS that carry freight: F, H, A, M, and cargo in the cabin Q, R, L. */
     public const CARGO_TYPES = ['F', 'H', 'A', 'M', 'Q', 'R', 'L'];
 
+    /** No more pieces than this are read to put the freight the airline carries in order (airlineHeld). */
+    public const HELD_READ = 500;
+
     /** What waits at our gateways, as the hourly run last read it - for the page of the pilots. */
     public const WAITING_FILE = 'waiting.json';
 
@@ -1020,6 +1023,9 @@ class Freight
      * What waits at our gateways for the airports we carry freight to - read once an hour and kept for the page of
      * the pilots (waitingNow). A list this run has read already for a booking is not asked for twice. A gateway
      * whose list could not be read keeps what was read before, with its time.
+     * No more than MAX_GATEWAYS lists are asked for in one hour. A network of more gateways is read in turn: the
+     * lists read longest ago come first (one never read - first of all), the others keep what was read before, so
+     * every gateway shows its freight with the time it was read at.
      */
     protected function lookAround(): void
     {
@@ -1029,17 +1035,23 @@ class Freight
         }
         $old = $this->waitingFile();
         $out = ['at' => time(), 'gateways' => []];
-        $n = 0;
+        $age = [];
+        foreach ($net as $gw => $airports) {
+            if ($airports) {
+                $t = (int) ($old['gateways'][(string) $gw]['at'] ?? 0);
+                $age[(string) $gw] = $t > time() ? 0 : $t;   // a time from the future is no reading at all
+            }
+        }
+        asort($age);   // the sort of PHP keeps the order of equal times: the order of the network
+        $turn = array_flip(array_slice(array_keys($age), 0, self::MAX_GATEWAYS));
         foreach ($net as $gw => $airports) {
             $gw = (string) $gw;
             if (!$airports) {
                 continue;   // no airport is named for this gateway: nothing is taken there
             }
-            if (++$n > self::MAX_GATEWAYS) {
-                $this->log('warning', 'more than '.self::MAX_GATEWAYS.' gateways: the waiting lists of the others are not read for the page of the pilots');
-                break;
-            }
-            $list = $this->report['stopped'] === '' ? $this->waitingAt($gw) : null;
+            /* its turn - or this run has its list already (a booking was looked at): then it costs no request */
+            $read = isset($turn[$gw]) || array_key_exists($gw, $this->waiting);
+            $list = $read && $this->report['stopped'] === '' ? $this->waitingAt($gw) : null;
             if ($list === null) {
                 if (isset($old['gateways'][$gw])) {
                     $out['gateways'][$gw] = $old['gateways'][$gw];
@@ -1295,6 +1307,94 @@ class Freight
                 'from' => (string) $lot->from_va, 'gateway' => (string) $lot->gateway, 'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
                 'delivered_at' => $lot->delivered_at ? $lot->delivered_at->getTimestamp() : null,
             ])->all();
+    }
+
+    /**
+     * Every partner piece the airline carries right now (claimed or being claimed), whoever the pilot - for the
+     * page of the pilots: ['rows' => [...], 'sum' => ['n', 'pcs', 'kg', 'lb'] of all of them, 'more' => how many
+     * of them are not among the rows]. The piece the Bridge takes back first comes first; the pieces without such
+     * a moment follow, the oldest first. A row is what heldBy() gives, and with it `user_id` (whose piece it is:
+     * the page decides whether a pilot is named), `arrived` (the piece stands at its destination already and the
+     * Bridge is being told so) and `leaving` (the booking is gone and the piece is being given back to the Bridge).
+     */
+    public function airlineHeld(int $limit = 50): array
+    {
+        $out = ['rows' => [], 'sum' => ['n' => 0, 'pcs' => 0, 'kg' => 0, 'lb' => 0], 'more' => 0];
+        if (!Lot::ready()) {
+            return $out;
+        }
+        $s = DB::table(Meta::TABLE)->whereIn('state', Lot::HELD)
+            ->selectRaw('COUNT(*) as n, COALESCE(SUM(pcs), 0) as pcs, COALESCE(SUM(kg), 0) as kg, COALESCE(SUM(lb), 0) as lb')->first();
+        foreach (array_keys($out['sum']) as $k) {
+            $out['sum'][$k] = (int) ($s->$k ?? 0);
+        }
+        $rows = Lot::whereIn('state', Lot::HELD)->orderBy('id')->limit(self::HELD_READ)->get()
+            ->map(function ($lot) {
+                $d = $this->deadline($lot);
+
+                return [
+                    'what' => (string) $lot->what, 'note' => (string) $lot->note, 'kg' => (int) $lot->kg, 'lb' => (int) $lot->lb, 'pcs' => (int) $lot->pcs,
+                    'shc' => $lot->shcList(), 'from' => (string) $lot->from_va, 'at' => (string) $lot->at, 'gateway' => (string) $lot->gateway,
+                    'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
+                    'flight_id' => (string) $lot->flight_id, 'confirmed' => $lot->state === Lot::CLAIMED,
+                    'claimed_at' => $lot->state === Lot::CLAIMED && $lot->claimed_at ? $lot->claimed_at->getTimestamp() : null,
+                    'fly_by' => $d['at'], 'fly_by_from' => $d['from'],
+                    'user_id' => (int) $lot->user_id,
+                    'arrived' => $lot->want === Lot::DELIVERED && strcasecmp((string) $lot->at, (string) $lot->dest) === 0,
+                    'leaving' => $lot->want === Lot::RELEASED,
+                ];
+            })->all();
+        /* the sort of PHP keeps the order of equal rows: the oldest piece first among those with the same moment */
+        usort($rows, fn ($a, $b) => [$a['fly_by'] === null ? 1 : 0, (int) $a['fly_by']] <=> [$b['fly_by'] === null ? 1 : 0, (int) $b['fly_by']]);
+        $out['rows'] = array_slice($rows, 0, max(1, min(self::HELD_READ, $limit)));
+        $out['more'] = max(0, $out['sum']['n'] - count($out['rows']));
+
+        return $out;
+    }
+
+    /**
+     * The last pieces the airline delivered, newest first, whoever the pilot - for the page of the pilots. A row
+     * is what lately() gives, and with it `user_id`, `flight_id` (the booking the piece was claimed for) and
+     * `pirep_id` (the report that brought it to its destination): the page decides whether a pilot is named.
+     */
+    public function airlineDelivered(int $limit = 20): array
+    {
+        if (!Lot::ready()) {
+            return [];
+        }
+
+        return Lot::where('state', Lot::DELIVERED)->orderByDesc('delivered_at')->orderByDesc('id')->limit(max(1, min(100, $limit)))->get()
+            ->map(fn ($lot) => [
+                'what' => (string) $lot->what, 'kg' => (int) $lot->kg, 'lb' => (int) $lot->lb, 'pcs' => (int) $lot->pcs, 'shc' => $lot->shcList(),
+                'from' => (string) $lot->from_va, 'gateway' => (string) $lot->gateway, 'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
+                'delivered_at' => $lot->delivered_at ? $lot->delivered_at->getTimestamp() : null,
+                'user_id' => (int) $lot->user_id, 'flight_id' => (string) $lot->flight_id, 'pirep_id' => (string) $lot->pirep_id,
+            ])->all();
+    }
+
+    /**
+     * How much partner freight the airline has delivered: ['all' => ['n', 'pcs', 'kg', 'lb'], 'recent' => the same
+     * of the last $days days, 'days' => $days]. Counted from the lots of the site - it begins with the day the
+     * module was installed.
+     */
+    public function airlineTotals(int $days = 30): array
+    {
+        $zero = ['n' => 0, 'pcs' => 0, 'kg' => 0, 'lb' => 0];
+        $days = max(1, min(366, $days));
+        $out = ['all' => $zero, 'recent' => $zero, 'days' => $days];
+        if (!Lot::ready()) {
+            return $out;
+        }
+        $sum = 'COUNT(*) as n, COALESCE(SUM(pcs), 0) as pcs, COALESCE(SUM(kg), 0) as kg, COALESCE(SUM(lb), 0) as lb';
+        $all = DB::table(Meta::TABLE)->where('state', Lot::DELIVERED)->selectRaw($sum)->first();
+        $recent = DB::table(Meta::TABLE)->where('state', Lot::DELIVERED)
+            ->where('delivered_at', '>=', Carbon::now('UTC')->subDays($days)->format('Y-m-d H:i:s'))->selectRaw($sum)->first();
+        foreach (array_keys($zero) as $k) {
+            $out['all'][$k] = (int) ($all->$k ?? 0);
+            $out['recent'][$k] = (int) ($recent->$k ?? 0);
+        }
+
+        return $out;
     }
 
     /** For the administrator's page and the health check: the switches, the lots by state, what is waiting to be sent. */
