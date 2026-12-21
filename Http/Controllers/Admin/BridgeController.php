@@ -74,6 +74,12 @@ class BridgeController extends Controller
             foreach (Settings::SWITCHES as $k) {
                 $in[$k] = $request->boolean($k);
             }
+            /* what the pages show: a form that does not send the box (a page opened before the update) changes nothing */
+            foreach (Settings::SHOWS as $k) {
+                if ($request->has($k)) {
+                    $in[$k] = $request->boolean($k);
+                }
+            }
             foreach (Settings::LIMITS as $k => [$def, $min, $max]) {
                 $v = $request->input($k);
                 if (is_string($v) && preg_match('/^\d{1,6}\z/', trim($v))) {
@@ -103,6 +109,11 @@ class BridgeController extends Controller
                     $said[] = $name.': saved as on, but it has no effect yet ('.(!empty($after['copy']) ? 'this is a copy of the site the key was stored on' : 'the connection is off').')';
                 } elseif ($now !== $was) {
                     $said[] = $name.': '.($now ? 'ON' : 'off');
+                }
+            }
+            foreach (['names' => 'pilot names in the freight lists'] as $k => $name) {
+                if ((bool) ($after[$k] ?? false) !== (bool) ($before[$k] ?? false)) {
+                    $said[] = $name.': '.(!empty($after[$k]) ? 'ON' : 'off');
                 }
             }
             $note = '';
