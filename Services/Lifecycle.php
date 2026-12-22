@@ -50,13 +50,17 @@ class Lifecycle
         foreach ($this->presentTables() as $table) {
             $rows[$table] = (int) DB::table($table)->count();
         }
+        $hand = 0;
         if (isset($rows[Meta::TABLE])) {
-            $held = (int) DB::table(Meta::TABLE)->where('state', Lot::CLAIMED)->count();
+            /* the pieces the site gives back first; those taken by hand on the Bridge stay with whoever took them */
+            $held = (int) Lot::managed()->where('state', Lot::CLAIMED)->count();
+            $hand = Lot::hasHand() ? (int) Lot::where('by_hand', true)->where('state', Lot::CLAIMED)->count() : 0;
         }
 
         return [
             'tables'     => $rows,
             'held'       => $held,
+            'by_hand'    => $hand,
             'migrations' => $this->migrationRows(),
             'folder'     => is_dir($this->settings->dir()),
             'has_key'    => $this->settings->keyState() !== 'none',

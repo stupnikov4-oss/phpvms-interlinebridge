@@ -32,6 +32,9 @@ class BridgeParse
 
     public const MAX_ITEMS = 500;
 
+    /** How the delivered feed says a delivery came about (the API guide of the Bridge). */
+    public const CONFIRMED_BY = ['flight_report', 'api', 'manual', 'unknown'];
+
     /** The longest give-back time the site believes: a year of hours. */
     public const GIVEBACK_MAX = 8760;
 
@@ -218,6 +221,11 @@ class BridgeParse
             'claimed'   => self::ts($x['claimed_at'] ?? null),
             'delivered' => self::ts($x['delivered_at'] ?? null),
             'due'       => self::ts($x['due'] ?? null),
+            /* 1.0.3: who took it and on which flight, as a person typed it on the Bridge (the delivered feed says
+               "pilot_id" and "flight"), and how the delivery came about (flight_report, api, manual, unknown) */
+            'pilot'     => self::label($x['pilot_id'] ?? ($x['pilot'] ?? null)),
+            'flight'    => self::label($x['flight'] ?? null),
+            'confirmed' => in_array($cb = strtolower(self::str($x['confirmed_by'] ?? null)), self::CONFIRMED_BY, true) ? $cb : '',
         ];
     }
 
@@ -508,6 +516,12 @@ class BridgeParse
         $s = trim((string) preg_replace('/[\p{C}\p{Z}]+/u', ' ', $s));
 
         return mb_strlen($s) > $max ? rtrim(mb_substr($s, 0, $max - 1))."\u{2026}" : $s;
+    }
+
+    /** A pilot ID or a flight as a person typed it on the Bridge: a number or one short line of text; empty - none. */
+    public static function label($v): string
+    {
+        return self::text(is_int($v) ? (string) $v : $v, 40);
     }
 
     /** A time of the Bridge (ISO 8601; no zone means UTC) -> unix seconds or null. Words like "now" are not read. */

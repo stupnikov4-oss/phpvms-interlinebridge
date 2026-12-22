@@ -117,6 +117,21 @@ class BridgeApi
         return $this->request('GET', '/shipments/carrying');
     }
 
+    /**
+     * The delivered feed: the pieces our airline carried and delivered, oldest first, from $since on (included) -
+     * whoever pressed Delivered: the site, a pilot on the Bridge's page, the Bridge on a flight report.
+     * {deliveries, next_since, more}; $limit - up to 500 (the Bridge gives 200 unless asked).
+     */
+    public function delivered(?int $since = null, int $limit = 200): BridgeAnswer
+    {
+        $q = ['limit' => max(1, min(500, $limit))];
+        if ($since !== null) {
+            $q['since'] = BridgeParse::iso($since);
+        }
+
+        return $this->request('GET', '/shipments/delivered', null, $q);
+    }
+
     public function shipment(string $id): BridgeAnswer
     {
         if (!BridgeParse::isId($id)) {

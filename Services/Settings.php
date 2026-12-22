@@ -77,7 +77,7 @@ class Settings
 
     /** Numbers an administrator may change, with [default, min, max]. */
     public const LIMITS = [
-        'share' => [50, 10, 100],   // percent of the aircraft's cargo capacity partner freight may take on one flight
+        'share' => [75, 10, 100],   // percent of the aircraft's cargo capacity partner freight may take on one flight (1.0.3: 75, was 50)
     ];
 
     public const MAX_AIRLINES = 50;

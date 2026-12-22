@@ -59,6 +59,12 @@ class Pages
     /** No more pieces than this are listed among the freight the airline has delivered. */
     public const MAX_DELIVERED = 20;
 
+    /** Pieces named on the flight page as "waiting here, but more than this flight takes" (1.0.3). */
+    public const MAX_TOO_BIG = 3;
+
+    /** Kilograms in a pound - the same as the reading of the Bridge (BridgeParse::LB_KG). */
+    public const LB_KG = BridgeParse::LB_KG;
+
     /** The deliveries of so many days are summed apart from all of them. */
     public const RECENT_DAYS = 30;
 
@@ -186,12 +192,36 @@ class Pages
             } catch (\Throwable $e) {
                 $booked = $pieces || $gone;
             }
+            /* 1.0.3: freight that waits here for this destination but is more than this flight takes - and why */
+            $room = null;
+            $big = [];
+            if ($served) {
+                $room = $this->freight->roomFor((int) $user->id, $flight);
+                $room['room_lb'] = (int) round($room['room_kg'] / self::LB_KG);
+                $room['cap_lb'] = $room['cap_kg'] === null ? null : (int) round($room['cap_kg'] / self::LB_KG);
+                if ($room['cap_kg'] !== null) {
+                    $w = $this->freight->waitingNow();
+                    foreach ((array) ($w['gateways'][$gw]['pieces'] ?? []) as $p) {
+                        if (strtoupper((string) $p['dest']) !== $arr || (int) $p['kg'] <= $room['room_kg']) {
+                            continue;
+                        }
+                        $big[] = [
+                            'what' => $this->what($p['what']), 'kg' => (int) $p['kg'], 'lb' => (int) $p['lb'], 'pcs' => max(1, (int) $p['pcs']),
+                            'from' => $p['from'] !== '' ? $this->net->memberName((string) $p['from']) : '',
+                        ];
+                        if (count($big) >= self::MAX_TOO_BIG) {
+                            break;
+                        }
+                    }
+                }
+            }
 
             return [
                 'pieces' => $rows, 'sum' => $sum, 'auto' => $auto, 'served' => $served, 'booked' => $booked,
                 'gw' => $gw, 'gw_city' => $this->city($gw), 'arr' => $arr, 'arr_city' => $this->city($arr),
                 'lost' => $gone, 'again' => $again,
                 'fly_by' => $flyBy, 'fly_by_each' => $each, 'hours' => $this->hours(),
+                'room' => $room, 'too_big' => $big,
             ];
         } catch (\Throwable $e) {
             return null;
@@ -511,10 +541,11 @@ class Pages
                 'gw' => $gate, 'gw_city' => $this->city($gate), 'at' => $at, 'at_city' => $this->city($at),
                 'to' => $dest, 'to_city' => $p['dest_name'] !== '' ? (string) $p['dest_name'] : $this->city($dest),
                 'confirmed' => (bool) $p['confirmed'], 'arrived' => (bool) $p['arrived'], 'leaving' => (bool) $p['leaving'],
-                'flight' => $idents[(string) $p['flight_id']] ?? '', 'flight_id' => (string) $p['flight_id'],
+                'flight' => $idents[(string) $p['flight_id']] ?? (string) ($p['hand_flight'] ?? ''), 'flight_id' => (string) $p['flight_id'],
                 'due' => self::due(self::moment($p['fly_by'] ?? null)),
                 'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
-                'pilot' => $who[(int) $p['user_id']] ?? null,
+                'pilot' => $who[(int) $p['user_id']] ?? $this->handPilot($p, $out['names']),
+                'hand' => (bool) ($p['hand'] ?? false),
             ];
         }
         foreach ($done as $p) {
@@ -524,13 +555,25 @@ class Pages
                 'shc' => $this->codes((array) $p['shc']), 'from' => $p['from'] !== '' ? $this->net->memberName((string) $p['from']) : '',
                 'gw' => strtoupper((string) $p['gateway']), 'to' => $dest,
                 'to_city' => $p['dest_name'] !== '' ? (string) $p['dest_name'] : $this->city($dest), 'at' => $p['delivered_at'],
-                'flight' => $idents[(string) $p['flight_id']] ?? ($flown[(string) $p['pirep_id']] ?? ''), 'flight_id' => (string) $p['flight_id'],
+                'flight' => $idents[(string) $p['flight_id']] ?? ($flown[(string) $p['pirep_id']] ?? (string) ($p['hand_flight'] ?? '')), 'flight_id' => (string) $p['flight_id'],
                 'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
-                'pilot' => $who[(int) $p['user_id']] ?? null,
+                'pilot' => $who[(int) $p['user_id']] ?? $this->handPilot($p, $out['names']),
+                'hand' => (bool) ($p['hand'] ?? false),
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * The pilot of a piece taken by hand on the Bridge, as the lists name pilots: the pilot ID typed there, and only
+     * when the administrator lets the lists name pilots (no name: the Bridge does not give one).
+     */
+    protected function handPilot(array $p, bool $names): ?array
+    {
+        $id = (string) ($p['hand_pilot'] ?? '');
+
+        return $names && !empty($p['hand']) && $id !== '' ? ['ident' => $id, 'name' => ''] : null;
     }
 
     /* ================================================================== the administrator's page */
@@ -853,6 +896,7 @@ class Pages
             'at' => is_string($s['giveback_at'] ?? null) && $s['giveback_at'] !== '' ? $s['giveback_at'] : null,
             'held' => max(0, (int) ($s['held'] ?? 0)), 'timed' => max(0, (int) ($s['held_timed'] ?? 0)),
             'next' => $next !== false ? self::due($next) : null,
+            'by_hand' => max(0, (int) ($s['held_by_hand'] ?? 0)),
         ];
     }
 

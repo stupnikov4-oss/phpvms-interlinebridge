@@ -27,6 +27,10 @@ use Modules\InterlineBridge\Support\Meta;
  *     alternate) leaves the piece on board: it flies on with the next report out of that airport.
  *  4. Afterwards the site reads what became of the pieces it holds: the Bridge takes a piece back when it was not
  *     delivered in the give-back time of the airline, and somebody may deliver it by hand on the Bridge's page.
+ *  5. (1.0.3) Freight our airline took by hand on the Bridge's page - claimed there, or delivered there - is freight
+ *     of our airline all the same: the site writes it down "by hand" (the list of what we carry, the delivered
+ *     feed) so that the lists of the pilots show it. It never gives such a piece back and never delivers it: that
+ *     stays with whoever took it on the Bridge.
  *
  * HOW IT IS BUILT: ONE RUN THAT LOOKS AT THE FACTS. Nothing here depends on catching an event. A run reads the
  * bookings, the reports and the lots as they are now and brings the lots (and through them the Bridge) in line.
@@ -100,6 +104,17 @@ class Freight
 
     /** What waits at our gateways, as the hourly run last read it - for the page of the pilots. */
     public const WAITING_FILE = 'waiting.json';
+
+    /** 1.0.3: where the delivered feed was read up to (its next_since), in the folder of the module. */
+    public const FEED_FILE = 'delivered.json';
+
+    /** The first reading of the delivered feed goes this many days back; later readings go on from where it stopped. */
+    public const FEED_DAYS = 30;
+
+    /** Deliveries asked for in one request of the feed, and requests of the feed in one run at most. */
+    public const FEED_LIMIT = 200;
+
+    public const FEED_PAGES = 3;
 
     /** The waiting lists of no more gateways than this are read in one hour. */
     public const MAX_GATEWAYS = 12;
@@ -202,7 +217,7 @@ class Freight
     {
         $this->report = [
             'ran' => false, 'why' => '', 'picked' => 0, 'claimed' => 0, 'released' => 0, 'delivered' => 0, 'lost' => 0, 'moved' => 0,
-            'recovered' => 0, 'waits' => 0, 'stopped' => '', 'calls' => 0,
+            'recovered' => 0, 'by_hand' => 0, 'waits' => 0, 'stopped' => '', 'calls' => 0,
         ];
         try {
             if (!Lot::ready()) {
@@ -442,6 +457,9 @@ class Freight
                     /* moved_at: since when the piece stands at `at` - reports filed after it may carry the piece */
                     'claimed_at' => null, 'moved_at' => Carbon::now('UTC'), 'delivered_at' => null, 'seen_at' => Carbon::now('UTC'),
                 ];
+                if (Lot::hasHand()) {
+                    $row += ['by_hand' => false, 'hand_pilot' => null, 'hand_flight' => null];   // the site's own piece from now on
+                }
                 if ($old) {
                     $old->fill($row)->save();
                 } else {
@@ -466,9 +484,81 @@ class Freight
     protected function room(object $b): int
     {
         $held = (int) Lot::whereIn('state', Lot::HELD)->where('user_id', $b->user_id)->where('flight_id', $b->flight_id)->sum('kg');
-        $cap = $this->holdOf((string) $b->flight_id, (int) $b->airline_id, $b->aircraft_id ? (int) $b->aircraft_id : null);
+        $cap = $b->aircraft_id ? $this->holdOf((string) $b->flight_id, (int) $b->airline_id, (int) $b->aircraft_id) : $this->planHold((int) $b->user_id, (string) $b->flight_id, (int) $b->airline_id);
+        if (!$b->aircraft_id && $cap === null) {
+            $cap = $this->holdOf((string) $b->flight_id, (int) $b->airline_id);
+        }
 
         return $cap === null ? 0 : max(0, (int) floor($cap * $this->settings->limit('share') / 100) - $held);
+    }
+
+    /**
+     * The cargo hold of the aircraft of the pilot's SimBrief plan for this flight, in kilograms - null when he has no
+     * such plan or no hold is written down for that aircraft (then the smallest hold among the aircraft that may fly
+     * the flight counts, as before 1.0.3).
+     */
+    protected function planHold(int $userId, string $flightId, int $airlineId): ?int
+    {
+        $plan = $this->planAircraft($userId, $flightId);
+
+        return $plan ? $this->holdOf($flightId, $airlineId, $plan) : null;
+    }
+
+    /**
+     * How much partner freight this pilot's flight can still take, and why - for the flight page (1.0.3):
+     * ['room_kg', 'cap_kg' (null - no cargo hold written down), 'share' (%), 'held_kg' (already his on it),
+     *  'by' => 'booking' (the aircraft chosen with the booking), 'plan' (the aircraft of his SimBrief plan) or
+     *  'smallest' (no aircraft chosen: the smallest hold among the aircraft that may fly it)]. Never throws.
+     */
+    public function roomFor(int $userId, $flight): array
+    {
+        $out = ['room_kg' => 0, 'cap_kg' => null, 'share' => $this->settings->limit('share'), 'held_kg' => 0, 'by' => 'smallest'];
+        try {
+            $fid = (string) $flight->id;
+            $aircraft = $userId > 0 ? DB::table('bids')->where('user_id', $userId)->where('flight_id', $fid)->value('aircraft_id') : null;
+            if ($aircraft) {
+                $out['by'] = 'booking';
+                $out['cap_kg'] = $this->holdOf($fid, (int) $flight->airline_id, (int) $aircraft);
+            } else {
+                /* the aircraft of his SimBrief plan - when a hold is written down for it; else the smallest hold */
+                $out['cap_kg'] = $userId > 0 ? $this->planHold($userId, $fid, (int) $flight->airline_id) : null;
+                if ($out['cap_kg'] !== null) {
+                    $out['by'] = 'plan';
+                } else {
+                    $out['cap_kg'] = $this->holdOf($fid, (int) $flight->airline_id);
+                }
+            }
+            $out['held_kg'] = $userId > 0 && Lot::ready()
+                ? (int) Lot::whereIn('state', Lot::HELD)->where('user_id', $userId)->where('flight_id', $fid)->sum('kg') : 0;
+            $out['room_kg'] = $out['cap_kg'] === null ? 0 : max(0, (int) floor($out['cap_kg'] * $out['share'] / 100) - $out['held_kg']);
+        } catch (\Throwable $e) {
+            /* nothing to tell */
+        }
+
+        return $out;
+    }
+
+    /** Is there a table of SimBrief plans with the aircraft in it (phpVMS 7 keeps one). Asked once a process. */
+    protected ?bool $plans = null;
+
+    /** The aircraft of the pilot's SimBrief plan for this flight, if he has one that is not flown yet; null - none. */
+    protected function planAircraft(int $userId, string $flightId): ?int
+    {
+        try {
+            if ($this->plans === null) {
+                $this->plans = \Illuminate\Support\Facades\Schema::hasTable('simbrief') && \Illuminate\Support\Facades\Schema::hasColumn('simbrief', 'aircraft_id')
+                    && \Illuminate\Support\Facades\Schema::hasColumn('simbrief', 'flight_id') && \Illuminate\Support\Facades\Schema::hasColumn('simbrief', 'pirep_id');
+            }
+            if (!$this->plans || $userId <= 0 || $flightId === '') {
+                return null;
+            }
+            $id = DB::table('simbrief')->where('user_id', $userId)->where('flight_id', $flightId)->whereNull('pirep_id')
+                ->whereNotNull('aircraft_id')->orderByDesc('created_at')->value('aircraft_id');
+
+            return $id ? (int) $id : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /**
@@ -609,7 +699,8 @@ class Freight
     /** The pieces we hold: moved by the accepted reports, delivered at their destination, given back when the booking is gone. */
     protected function settlePieces(): void
     {
-        foreach (Lot::whereIn('state', Lot::HELD)->orderBy('id')->limit(500)->get() as $lot) {
+        /* a piece taken by hand on the Bridge has no booking here: it is not this site's to give back or to deliver */
+        foreach (Lot::managed()->whereIn('state', Lot::HELD)->orderBy('id')->limit(500)->get() as $lot) {
             if ($lot->want === Lot::DELIVERED || $lot->want === Lot::RELEASED) {
                 continue;   // decided already, the Bridge has only to be told
             }
@@ -910,6 +1001,9 @@ class Freight
         if ($this->report['stopped'] === '') {
             $this->followHeld();
         }
+        if ($this->report['stopped'] === '') {
+            $this->followDelivered();
+        }
         /* while partner freight is on our hands, the give-back time has to be the one the Bridge goes by now: when
            the reading at the start of this run did not come through, our page is asked for once more - after
            everything that looks after the freight itself, and only when the hour has time for it */
@@ -933,7 +1027,9 @@ class Freight
     {
         $ours = Lot::whereIn('state', [Lot::CLAIMED, Lot::LOST, Lot::RELEASED])
             ->where('updated_at', '>=', Carbon::now('UTC')->subDays(10))->orderByDesc('id')->limit(400)->get()->keyBy('shipment_id');
-        if ($ours->isEmpty() || !$this->time()) {
+        /* 1.0.3: the list is read even when the site holds nothing - a pilot may have claimed freight by hand */
+        $hand = Lot::hasHand();
+        if (($ours->isEmpty() && !$hand) || !$this->time()) {
             return;
         }
         $a = $this->api->carrying();
@@ -953,7 +1049,20 @@ class Freight
             $held[$p['id']] = true;
             $lot = $ours->get($p['id']);
             if (!$lot) {
-                continue;   // claimed by hand on the Bridge page - not ours to manage
+                /* claimed by hand on the Bridge page: written down for the lists, never handled by the site */
+                if ($hand) {
+                    $this->byHand($p, $now, Lot::CLAIMED);
+                }
+                continue;
+            }
+            if ($lot->isByHand()) {
+                if ($lot->state !== Lot::CLAIMED) {
+                    $this->byHand($p, $now, Lot::CLAIMED);   // taken by hand once more
+                } else {
+                    $lot->seen_at = $now;
+                    $lot->save();
+                }
+                continue;
             }
             if ($lot->state === Lot::CLAIMED) {
                 $lot->claimed_at = $this->since($p, $now, $lot->claimed_at);
@@ -1005,6 +1114,166 @@ class Freight
             } elseif ($p && ($p['status'] === 'waiting' || $p['status'] === 'delivered' || ($p['status'] === 'claimed' && $p['carrier'] !== '' && $p['carrier'] !== $this->me))) {
                 $this->drop($lot, $p['status'] === 'waiting' ? self::LOST_TIMER : self::LOST_OTHER, $now);
             }
+        }
+    }
+
+    /**
+     * 1.0.3 - the delivered feed of the Bridge: the pieces our airline carried and delivered, whoever pressed
+     * Delivered. A piece the site did not claim itself (taken by hand on the Bridge's page, or one the site had given
+     * back and a pilot of ours took and delivered by hand) is written down as delivered "by hand", so that the list
+     * of deliveries says what the Bridge says. The site's own pieces keep their own rules. Read from where the last
+     * reading stopped (the first time FEED_DAYS back); no more than FEED_PAGES requests in one run.
+     */
+    protected function followDelivered(): void
+    {
+        if (!Lot::hasHand()) {
+            return;
+        }
+        $since = $this->feedSince() ?? (time() - self::FEED_DAYS * 86400);
+        $now = Carbon::now('UTC');
+        for ($page = 0; $page < self::FEED_PAGES; $page++) {
+            if ($this->report['stopped'] !== '' || !$this->time()) {
+                return;
+            }
+            $a = $this->api->delivered($since, self::FEED_LIMIT);
+            $this->silent($a);
+            if ($a->kind === BridgeAnswer::AUTH) {
+                $this->report['stopped'] = 'auth';
+
+                return;
+            }
+            $list = $a->ok() ? BridgeParse::pieces($a->data, 'deliveries') : null;
+            if ($list === null) {
+                return;   // cannot read - the next hour asks again from the same moment
+            }
+            $last = $since;
+            foreach ($list as $p) {
+                if (is_int($p['delivered']) && $p['delivered'] > $last) {
+                    $last = $p['delivered'];
+                }
+                if ($p['status'] !== 'delivered' || BridgeParse::isTest($p)) {
+                    continue;   // a practice piece is no freight
+                }
+                $lot = Lot::where('shipment_id', $p['id'])->first();
+                if ($lot && !$lot->isByHand() && !in_array($lot->state, [Lot::RELEASED, Lot::LOST], true)) {
+                    continue;   // the site's own piece: it delivers it itself, or follows it (followHeld)
+                }
+                if ($lot && $lot->isByHand() && $lot->state === Lot::DELIVERED) {
+                    $this->handNames($lot, $p);   // written down already (from the list of what we carry, or twice)
+                    continue;
+                }
+                if ($p['confirmed'] === 'api') {
+                    continue;   // delivered through the API - by a site, not by hand: this site keeps its own record of those
+                }
+                $this->byHand($p, $now, Lot::DELIVERED);
+            }
+            $next = is_array($a->data) ? BridgeParse::ts($a->data['next_since'] ?? null) : null;
+            $since = $next !== null && $next >= $since ? $next : $last;
+            $this->feedSave($since);
+            if (!is_array($a->data) || ($a->data['more'] ?? false) !== true || !$list) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Write down a piece our airline took by hand on the Bridge: claimed (from the list of what we carry) or
+     * delivered (from the delivered feed). No pilot and no booking of the site; the pilot ID and the flight as they
+     * were typed on the Bridge, when the Bridge says them. A lot of the site for the same piece that is over
+     * (given back, lost) becomes this lot; a lot the site still handles is never touched.
+     */
+    protected function byHand(array $p, Carbon $now, string $state): void
+    {
+        try {
+            if (BridgeParse::isTest($p)) {
+                return;
+            }
+            $lot = Lot::where('shipment_id', $p['id'])->first();
+            if ($lot && !$lot->isByHand() && !in_array($lot->state, [Lot::RELEASED, Lot::LOST], true)) {
+                return;
+            }
+            $done = $state === Lot::DELIVERED;
+            $row = [
+                'state' => $state, 'want' => null, 'by_hand' => true,
+                'shipment_id' => $p['id'], 'from_va' => $p['from'] !== '' ? $p['from'] : ($lot->from_va ?? null), 'carrier_va' => $this->me !== '' ? $this->me : null,
+                'gateway' => $p['gw'], 'dest' => $p['dest'],
+                'dest_name' => $p['dest_name'] !== '' ? $p['dest_name'] : (string) ($lot->dest_name ?? ''),
+                'what' => $p['what'] !== '' ? $p['what'] : (string) ($lot->what ?? ''), 'note' => $p['note'] !== '' ? $p['note'] : (string) ($lot->note ?? ''),
+                'shc' => $p['shc'] ? implode(',', $p['shc']) : (string) ($lot->shc ?? ''),
+                'lb' => $p['lb'], 'kg' => $p['kg'], 'pcs' => $p['pcs'],
+                'shipper' => $p['shipper'] !== '' ? $p['shipper'] : (string) ($lot->shipper ?? ''), 'consignee' => $p['consignee'] !== '' ? $p['consignee'] : (string) ($lot->consignee ?? ''),
+                'user_id' => null, 'flight_id' => null, 'pirep_id' => null,
+                'at' => $done ? $p['dest'] : $p['gw'], 'route' => $p['dest'],
+                'tries' => 0, 'next_try_at' => null, 'last_error' => null,
+                'claimed_at' => $done ? (is_int($p['claimed']) ? Carbon::createFromTimestampUTC($p['claimed']) : null) : $this->since(array_replace($p, ['carrier' => $this->me]), $now),
+                'moved_at' => $now,
+                'delivered_at' => $done ? (is_int($p['delivered']) ? Carbon::createFromTimestampUTC($p['delivered']) : $now) : null,
+                'seen_at' => $now,
+                'hand_pilot' => $p['pilot'] !== '' ? $p['pilot'] : (($lot && $lot->isByHand()) ? $lot->hand_pilot : null),
+                'hand_flight' => $p['flight'] !== '' ? $p['flight'] : (($lot && $lot->isByHand()) ? $lot->hand_flight : null),
+            ];
+            if ($lot) {
+                $lot->fill($row)->save();
+            } else {
+                Lot::create($row);
+            }
+            $this->report['by_hand']++;
+        } catch (\Throwable $e) {
+            $this->log('warning', 'freight taken by hand on the Bridge could not be written down: '.mb_substr($e->getMessage(), 0, 160));
+        }
+    }
+
+    /** The pilot ID and the flight typed on the Bridge, for a lot by hand that does not have them yet. */
+    protected function handNames(Lot $lot, array $p): void
+    {
+        try {
+            if ((string) $lot->hand_pilot === '' && $p['pilot'] !== '') {
+                $lot->hand_pilot = $p['pilot'];
+            }
+            if ((string) $lot->hand_flight === '' && $p['flight'] !== '') {
+                $lot->hand_flight = $p['flight'];
+            }
+            if ($lot->isDirty()) {
+                $lot->save();
+            }
+        } catch (\Throwable $e) {
+            /* the list shows the piece without them */
+        }
+    }
+
+    /** Where the delivered feed was read up to; null - never read. */
+    protected function feedSince(): ?int
+    {
+        try {
+            $f = $this->settings->path(self::FEED_FILE);
+            clearstatcache(true, $f);
+            if (!is_file($f) || filesize($f) > 4096) {
+                return null;
+            }
+            $j = json_decode((string) file_get_contents($f), true);
+            $t = is_array($j) ? BridgeParse::ts($j['since'] ?? null) : null;
+
+            return $t !== null && $t <= time() + self::CLOCKS ? $t : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    protected function feedSave(int $since): void
+    {
+        try {
+            $f = $this->settings->path(self::FEED_FILE);
+            if (!is_dir(dirname($f))) {
+                @mkdir(dirname($f), 0775, true);
+            }
+            $tmp = $f.'.tmp'.bin2hex(random_bytes(4));
+            $body = json_encode(['since' => BridgeParse::iso($since), 'at' => time()])."\n";
+            if (@file_put_contents($tmp, $body, LOCK_EX) !== false && !@rename($tmp, $f)) {
+                @file_put_contents($f, $body, LOCK_EX);
+                @unlink($tmp);
+            }
+        } catch (\Throwable $e) {
+            /* the next reading starts from the same moment again - the feed is read by the id of a piece */
         }
     }
 
@@ -1342,6 +1611,8 @@ class Freight
                     'user_id' => (int) $lot->user_id,
                     'arrived' => $lot->want === Lot::DELIVERED && strcasecmp((string) $lot->at, (string) $lot->dest) === 0,
                     'leaving' => $lot->want === Lot::RELEASED,
+                    /* 1.0.3: taken by hand on the Bridge - the pilot ID and the flight as typed there, if known */
+                    'hand' => $lot->isByHand(), 'hand_pilot' => (string) ($lot->hand_pilot ?? ''), 'hand_flight' => (string) ($lot->hand_flight ?? ''),
                 ];
             })->all();
         /* the sort of PHP keeps the order of equal rows: the oldest piece first among those with the same moment */
@@ -1369,6 +1640,7 @@ class Freight
                 'from' => (string) $lot->from_va, 'gateway' => (string) $lot->gateway, 'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
                 'delivered_at' => $lot->delivered_at ? $lot->delivered_at->getTimestamp() : null,
                 'user_id' => (int) $lot->user_id, 'flight_id' => (string) $lot->flight_id, 'pirep_id' => (string) $lot->pirep_id,
+                'hand' => $lot->isByHand(), 'hand_pilot' => (string) ($lot->hand_pilot ?? ''), 'hand_flight' => (string) ($lot->hand_flight ?? ''),
             ])->all();
     }
 
@@ -1418,7 +1690,7 @@ class Freight
             /* our give-back time on the Bridge (hours; null - not known, 0 - the Bridge names none), when our crew
                page was last read, the confirmed pieces on our hands and the first of them to go back */
             'giveback' => $this->net->giveback(), 'giveback_at' => BridgeParse::iso($this->net->oursAt()),
-            'held' => 0, 'held_timed' => 0, 'next_due' => null,
+            'held' => 0, 'held_timed' => 0, 'next_due' => null, 'held_by_hand' => 0,
             'waiting_at' => BridgeParse::iso((int) $this->waitingFile()['at']),
             /* when the hourly cron of phpVMS last reached the module, and since when the connection is on */
             'cron_at' => BridgeParse::iso((int) $this->settings->clock()), 'on_since' => BridgeParse::iso((int) $this->settings->onSince()),
@@ -1433,7 +1705,9 @@ class Freight
         }
         try {
             $first = null;
-            foreach (Lot::where('state', Lot::CLAIMED)->orderBy('id')->limit(400)->get() as $lot) {
+            /* the pieces the site handles; those taken by hand on the Bridge are counted apart (1.0.3) */
+            $out['held_by_hand'] = Lot::hasHand() ? (int) Lot::where('by_hand', true)->where('state', Lot::CLAIMED)->count() : 0;
+            foreach (Lot::managed()->where('state', Lot::CLAIMED)->orderBy('id')->limit(400)->get() as $lot) {
                 $out['held']++;
                 $at = $this->deadline($lot)['at'];
                 if ($at !== null) {
@@ -1520,7 +1794,8 @@ class Freight
                 return $out;
             }
             $until = microtime(true) + max(2, $budget);
-            foreach (Lot::where('state', Lot::CLAIMED)->orderBy('id')->limit(400)->get() as $lot) {
+            /* a piece taken by hand on the Bridge is not given back: it stays with whoever took it */
+            foreach (Lot::managed()->where('state', Lot::CLAIMED)->orderBy('id')->limit(400)->get() as $lot) {
                 $out['held']++;
                 if (!$this->api->ready() || microtime(true) + $this->api->patience() > $until) {
                     continue;
