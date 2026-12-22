@@ -19,6 +19,7 @@
   #ib-board .ib-small { font-size: .875em; }
   #ib-board .ib-tag { display: inline-block; padding: .05em .55em; border-radius: 1em; font-size: .78em; font-weight: 600; line-height: 1.6; border: 1px solid rgba(127, 127, 127, .45); white-space: nowrap; }
   #ib-board .ib-tag.ib-good { border-color: rgba(46, 160, 90, .6); background: rgba(46, 160, 90, .14); }
+  #ib-board .ib-tag.ib-hand { border-color: rgba(70, 130, 200, .6); background: rgba(70, 130, 200, .12); }
   #ib-board .ib-tag.ib-wait { border-color: rgba(220, 150, 20, .7); background: rgba(220, 150, 20, .15); }
   #ib-board .ib-tag.ib-gone { border-color: rgba(200, 70, 60, .6); background: rgba(200, 70, 60, .12); }
   #ib-board .ib-list { list-style: none; padding: 0; margin: 0; }
@@ -262,11 +263,12 @@
         <div class="card-body">
           <ul id="ib-claimed" class="ib-list" data-names="{{ $d['names'] ? 1 : 0 }}">
             @foreach($d['claimed'] as $p)
-              <li data-flight="{{ $p['flight_id'] }}" data-confirmed="{{ $p['confirmed'] ? 1 : 0 }}" data-mine="{{ $p['mine'] ? 1 : 0 }}">
+              <li data-flight="{{ $p['flight_id'] }}" data-confirmed="{{ $p['confirmed'] ? 1 : 0 }}" data-mine="{{ $p['mine'] ? 1 : 0 }}" data-hand="{{ $p['hand'] ? 1 : 0 }}">
                 <div class="ib-row">
                   <span><span class="ib-what">{{ $p['what'] }}</span>, {{ $lbkg($p['lb'], $p['kg']) }}, {{ $p['pcs'] }} {{ $p['pcs'] === 1 ? 'piece' : 'pieces' }}{{ $p['from'] !== '' ? ', from '.$p['from'] : '' }}</span>
                   <span class="ib-tags">
                     @if($p['mine'])<span class="ib-tag ib-good">yours</span>@endif
+                    @if($p['hand'])<span class="ib-tag ib-hand" title="Claimed on the Bridge itself (by hand on its page, or by the Bridge), not through this site. The Bridge counts it as ours; this site does not deliver it or give it back.">claimed on the Bridge</span>@endif
                     @if($p['arrived'])
                       <span class="ib-tag ib-good" title="The report brought it to its destination; the Bridge is being told.">arrived</span>
                     @elseif($p['leaving'])
@@ -278,7 +280,7 @@
                     @endif
                   </span>
                 </div>
-                <div class="ib-small">{{ $p['at'] }} to {{ $p['to'] }} {{ $p['to_city'] }}@if($p['flight'] !== ''), on <a href="{{ url('/flights/'.$p['flight_id']) }}">{{ $p['flight'] }}</a>@endif<wbr>@if($p['pilot']), <span class="ib-pilot">pilot {{ $pilotOf($p) }}</span>@endif</div>
+                <div class="ib-small">{{ $p['at'] }} to {{ $p['to'] }} {{ $p['to_city'] }}@if($p['flight'] !== '' && $p['flight_id'] === ''), on {{ $p['flight'] }}@elseif($p['flight'] !== ''), on <a href="{{ url('/flights/'.$p['flight_id']) }}">{{ $p['flight'] }}</a>@endif<wbr>@if($p['pilot']), <span class="ib-pilot">pilot {{ $pilotOf($p) }}</span>@endif</div>
               </li>
             @endforeach
           </ul>
@@ -300,11 +302,12 @@
           @endif
           <ul id="ib-delivered" class="ib-list" data-names="{{ $d['names'] ? 1 : 0 }}">
             @foreach($d['delivered'] as $p)
-              <li data-mine="{{ $p['mine'] ? 1 : 0 }}">
+              <li data-mine="{{ $p['mine'] ? 1 : 0 }}" data-hand="{{ $p['hand'] ? 1 : 0 }}">
                 <div class="ib-row">
                   <span><span class="ib-what">{{ $p['what'] }}</span>, {{ $lbkg($p['lb'], $p['kg']) }}{{ $p['from'] !== '' ? ', for '.$p['from'] : '' }}</span>
                   <span class="ib-tags">
                     @if($p['mine'])<span class="ib-tag ib-good">yours</span>@endif
+                    @if($p['hand'])<span class="ib-tag ib-hand" title="Delivered on the Bridge itself (by hand on its page, or by the Bridge from a flight report), not through this site.">delivered on the Bridge</span>@endif
                     @if($p['at'])<span class="ib-small ib-muted">{{ gmdate('D j M, H:i', $p['at']) }} UTC</span>@endif
                   </span>
                 </div>
