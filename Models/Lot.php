@@ -28,6 +28,7 @@ class Lot extends Model
         'moved_at'     => 'datetime',
         'delivered_at' => 'datetime',
         'seen_at'      => 'datetime',
+        'by_hand'      => 'boolean',
     ];
 
     /* the states of a piece; the same words say what the site wants of the Bridge (the column "want") */
@@ -63,6 +64,44 @@ class Lot extends Model
     public static function forget(): void
     {
         self::$has = null;
+        self::$hand = null;
+    }
+
+    /**
+     * Does the table know freight taken by hand on the Bridge (1.0.3: by_hand, hand_pilot, hand_flight). phpVMS adds
+     * the columns when the new version is added; until then the site does not take such freight into its lists.
+     */
+    protected static ?bool $hand = null;
+
+    public static function hasHand(): bool
+    {
+        if (self::$hand === null) {
+            try {
+                self::$hand = self::ready() && Schema::hasColumn(Meta::TABLE, 'by_hand')
+                    && Schema::hasColumn(Meta::TABLE, 'hand_pilot') && Schema::hasColumn(Meta::TABLE, 'hand_flight');
+            } catch (\Throwable $e) {
+                self::$hand = false;
+            }
+        }
+
+        return self::$hand;
+    }
+
+    /** The lots the site handles itself: every lot but those taken by hand on the Bridge. */
+    public static function managed(): \Illuminate\Database\Eloquent\Builder
+    {
+        $q = self::query();
+        if (self::hasHand()) {
+            $q->where('by_hand', false);
+        }
+
+        return $q;
+    }
+
+    /** A piece the site learnt of from the Bridge: claimed or delivered by hand on its page, never handled by the site. */
+    public function isByHand(): bool
+    {
+        return self::hasHand() && (bool) $this->by_hand;
     }
 
     /** Stops still ahead of the piece, the last one is its destination. */
