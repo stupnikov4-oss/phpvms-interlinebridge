@@ -24,7 +24,13 @@ member airline, and is free and open source (MIT).
 - On the same page: what the pilot carries now and by when it has to be flown, his last deliveries, and for the
   whole airline - what it carries now and what it has delivered. Pilots are named in those two lists only if you
   choose so (Settings).
-- On the page of a flight: the freight on board, or that partner freight may be waiting for this flight.
+- Freight your airline took **on the Bridge itself** - claimed or delivered by hand on its page (its crew page), or
+  delivered by the Bridge from a flight report - is in those two lists too, marked "claimed on the Bridge" or
+  "delivered on the Bridge", with the flight and the pilot ID the Bridge gives. The module never gives such freight
+  back and never delivers it: that stays with the Bridge and whoever took it there.
+- On the page of a flight: the freight on board, or that partner freight may be waiting for this flight. Freight
+  that waits for this flight's destination but is more than the flight takes is named, with the weight and the
+  room left, and why: the share of the cargo hold and whose hold it is counted from.
 - In the list of bookings: one line per flight that carries partner freight.
 - A piece is claimed at the booking and delivered when the report is accepted. Landed at an alternate: the piece
   stays on board and is delivered by the next accepted flight to its destination.
@@ -80,12 +86,14 @@ administrator. Freight is not taken yet: that is the next switch.
 | Take partner freight when a pilot books a flight | On: a booking claims the freight; an accepted report delivers it. Off: nothing new is taken; freight already with a pilot is still delivered, or given back when the booking goes. |
 | Flights that carry partner freight | **Cargo flights only** (phpVMS flight types F, A, H, M, Q, R, L) or **every flight whose aircraft has a cargo hold**. |
 | Airlines that carry partner freight | Tick the airlines of your site that take part. None ticked: all of them. |
-| Share of the cargo hold | Partner freight may take up to this share of the cargo capacity of the aircraft (10 to 100 %, default 50 %). |
+| Share of the cargo hold | Partner freight may take up to this share of the cargo capacity of the aircraft (10 to 100 %, default 75 %; a box and a slider). A share you saved on this page stays as it is when you update. |
 | Show pilot names in the freight lists | Off (default): the lists of what your airline carries and has delivered name the flight only. On: they also name the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page. |
 
 The cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
-phpVMS reads it), in the weight unit of your site. With an aircraft chosen at the booking, that aircraft counts;
-otherwise the smallest hold among the subfleets of the flight.
+phpVMS reads it), in the weight unit of your site. With an aircraft chosen at the booking, that aircraft counts; else
+the aircraft of the pilot's SimBrief plan for the flight, when a hold is written down for it; otherwise the smallest
+hold among the subfleets of the flight (for a flight without subfleets, among the subfleets of its airline). A pilot who plans the flight with
+SimBrief before it starts gets his aircraft's hold at the next run.
 
 Your **network** (gateways and the airports beyond them) and your **give-back time** are set on the Connection page
 of the Bridge, not in the module. The module reads them every hour; "Read the network now" reads them at once.
@@ -133,9 +141,9 @@ Notifications) stay pointed at your own Discord.
 
 ## What the module sends to the Bridge
 
-- To read: who the key belongs to, the freight waiting at your gateways, the freight your airline holds, one piece
-  by its id; and the open pages of the Bridge with the list of members and your own page (your network, your
-  give-back time, the moments your pieces go back).
+- To read: who the key belongs to, the freight waiting at your gateways, the freight your airline holds, what your
+  airline delivered (the delivered feed), one piece by its id; and the open pages of the Bridge with the list of
+  members and your own page (your network, your give-back time, the moments your pieces go back).
 - To claim and to deliver a piece: the pilot ID as phpVMS shows it (for example `ABC0042`) and the flight (airline
   code and flight number, for example `ABC1234`). A give-back sends nothing but the id of the piece.
 - Never a name, an e-mail address or anything else of a pilot. The API key goes only to the Bridge, over HTTPS,
@@ -144,7 +152,9 @@ Notifications) stay pointed at your own Discord.
 How often: one short run after a booking, a removed booking or an accepted report; one run an hour (the cron of
 phpVMS); every five minutes only if a request is waiting to be repeated. Your own page on the Bridge - your network
 and your give-back time - is read once an hour; the list of members once a day. The hourly run reads the waiting
-lists of up to 12 gateways; a larger network is read in turn, the list read longest ago first.
+lists of up to 12 gateways; a larger network is read in turn, the list read longest ago first. It also reads the
+list of what your airline carries and the delivered feed (from where the last reading stopped; the first one goes
+30 days back), so that freight taken on the Bridge itself reaches the lists.
 
 ## A copy of your site
 
@@ -173,6 +183,8 @@ helps you.
 
 Do **not** use "Remove all data" for an update. In Admin > Modules, delete the module, then add the new zip. The
 table, the key, the settings and the freight your pilots hold stay where they are. The lines in your theme stay too.
+When the new zip is added, phpVMS runs the migrations of the module it has not run yet (1.0.3 adds three columns to
+the table); until then the module goes on as before and simply does not list freight taken on the Bridge itself.
 
 ## Uninstall
 
