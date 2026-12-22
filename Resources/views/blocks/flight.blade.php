@@ -34,6 +34,7 @@
   .ib-flight .ib-lost { margin: .45rem 0 .2rem; padding-top: .45rem; border-top: 1px solid rgba(127, 127, 127, .22); font-size: .92em; }
   .ib-flight .ib-muted { opacity: .72; }
   .ib-flight .ib-more { font-size: .85em; }
+  .ib-flight .ib-big { margin: .45rem 0 .2rem; padding-top: .45rem; border-top: 1px solid rgba(127, 127, 127, .22); font-size: .92em; }
 </style>
 <div class="card ib-card">
   <div class="card-body">
@@ -65,6 +66,23 @@
       <p class="ib-line ib-more"><a href="{{ url('/interlinebridge') }}">See what waits at our gateways</a></p>
     @elseif($ib['served'])
       <p class="ib-line">Nothing is waiting at {{ $ib['gw'] }} for {{ $ib['arr'] }} right now. Freight left there for {{ $ib['arr'] }} before you fly is taken for this booking.</p>
+    @endif
+    @if(!empty($ib['too_big']))
+      @php
+        $__ibRoom = $ib['room'];
+        $__ibWhose = ['booking' => 'the cargo hold of the aircraft you booked it with', 'plan' => 'the cargo hold of the aircraft of your SimBrief plan'][$__ibRoom['by']] ?? 'the smallest cargo hold among the aircraft that may fly it';
+      @endphp
+      <div class="ib-big" data-n="{{ count($ib['too_big']) }}" data-room="{{ $__ibRoom['room_kg'] }}" data-by="{{ $__ibRoom['by'] }}">
+        <p class="ib-line">Waiting at {{ $ib['gw'] }} for {{ $ib['arr'] }}, but more than this flight takes:</p>
+        <ul class="ib-pieces">
+          @foreach($ib['too_big'] as $p)
+            <li>{{ $p['what'] }}, {{ number_format($p['lb']) }} lb ({{ number_format($p['kg']) }} kg), {{ $p['pcs'] }} {{ $p['pcs'] === 1 ? 'piece' : 'pieces' }}{{ $p['from'] !== '' ? ', from '.$p['from'] : '' }}</li>
+          @endforeach
+        </ul>
+        <p class="ib-line ib-muted ib-more">This flight takes {{ $__ibRoom['held_kg'] > 0 ? 'up to '.number_format($__ibRoom['room_lb']).' lb ('.number_format($__ibRoom['room_kg']).' kg) more' : 'up to '.number_format($__ibRoom['room_lb']).' lb ('.number_format($__ibRoom['room_kg']).' kg)' }} of partner freight: {{ $__ibRoom['share'] }} % of {{ $__ibWhose }}, {{ number_format($__ibRoom['cap_lb']) }} lb ({{ number_format($__ibRoom['cap_kg']) }} kg). Your airline sets the share.@if($__ibRoom['by'] === 'smallest') Choose your aircraft when you book, or plan the flight with SimBrief, and the site counts that aircraft's hold.@endif</p>
+      </div>
+    @elseif(is_array($ib['room'] ?? null) && $ib['room']['cap_kg'] === null && !$ib['pieces'])
+      <p class="ib-line ib-muted ib-more ib-nohold">No cargo hold is written down for the aircraft of this flight, so it takes no partner freight. The administrator can give their subfleets a cargo capacity or a cargo fare.</p>
     @endif
     @foreach($ib['lost'] as $p)
       <div class="ib-lost" data-why="{{ $p['why'] }}">{{ $p['what'] }}, {{ number_format($p['lb']) }} lb: <span class="ib-tag ib-gone">{{ $p['word'] }}</span> {{ $p['text'] }}</div>
