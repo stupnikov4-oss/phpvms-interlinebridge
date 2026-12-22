@@ -250,7 +250,7 @@ class BridgeController extends Controller
             return $this->back('bad', 'The run did not go through: '.($r['why'] !== '' ? $r['why'] : 'it could not start').'.');
         }
         $parts = [];
-        foreach (['picked' => 'taken for a booking', 'claimed' => 'confirmed by the Bridge', 'delivered' => 'delivered', 'released' => 'given back', 'lost' => 'no longer ours', 'moved' => 'flown on', 'recovered' => 'found again'] as $k => $word) {
+        foreach (['picked' => 'taken for a booking', 'claimed' => 'confirmed by the Bridge', 'delivered' => 'delivered', 'released' => 'given back', 'lost' => 'no longer ours', 'moved' => 'flown on', 'recovered' => 'found again', 'by_hand' => 'taken on the Bridge itself'] as $k => $word) {
             if ((int) $r[$k] > 0) {
                 $parts[] = $word.' '.(int) $r[$k];
             }
