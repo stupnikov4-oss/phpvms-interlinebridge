@@ -37,6 +37,7 @@
   #ib-admin .ib-switch .ib-note { margin-left: 20px; }
   #ib-admin .ib-airlines label { display: inline-block; min-width: 46%; font-weight: normal; margin: 2px 0; }
   #ib-admin .ib-share { width: 80px; display: inline-block; }
+  #ib-admin .ib-slider { display: block; width: 100%; max-width: 360px; margin: .5rem 0 .25rem; }
   #ib-admin .ib-net td { padding: 8px; vertical-align: top; border-top: 1px solid #eee; }
   #ib-admin .ib-net tr:first-child td { border-top: 0; }
   #ib-admin .ib-net td:first-child { width: 30%; font-weight: 600; }
@@ -111,7 +112,8 @@
             </tr>
             <tr>
               <td>Partner pieces with our pilots</td>
-              <td data-fact="held">{{ $d['giveback']['held'] }}@if($d['giveback']['next']) <span class="ib-note">- the first goes back to the Bridge {{ $d['giveback']['next']['at'] }}{{ $d['giveback']['next']['left'] !== '' ? ' ('.$d['giveback']['next']['left'].' left)' : '' }}</span>@endif</td>
+              <td data-fact="held">{{ $d['giveback']['held'] }}@if($d['giveback']['next']) <span class="ib-note">- the first goes back to the Bridge {{ $d['giveback']['next']['at'] }}{{ $d['giveback']['next']['left'] !== '' ? ' ('.$d['giveback']['next']['left'].' left)' : '' }}</span>@endif
+                @if(($d['giveback']['by_hand'] ?? 0) > 0)<div class="ib-note" id="ib-held-hand">and {{ $d['giveback']['by_hand'] }} claimed on the Bridge itself: listed for the pilots, never handled by the site</div>@endif</td>
             </tr>
             <tr>
               <td>Give-back time on the Bridge</td>
@@ -240,10 +242,23 @@
               <label for="ib-share">Share of the cargo hold</label>
               <div>
                 Partner freight may take up to
-                <input type="number" name="share" id="ib-share" class="form-control ib-share" min="{{ $d['limits']['share']['min'] ?? 10 }}" max="{{ $d['limits']['share']['max'] ?? 100 }}" value="{{ $d['limits']['share']['value'] ?? 50 }}">
+                <input type="number" name="share" id="ib-share" class="form-control ib-share" min="{{ $d['limits']['share']['min'] ?? 10 }}" max="{{ $d['limits']['share']['max'] ?? 100 }}" value="{{ $d['limits']['share']['value'] ?? 75 }}">
                 % of the cargo capacity of the aircraft.
               </div>
-              <p class="ib-note">The capacity is the cargo capacity of the subfleet, or else its largest cargo fare. Default {{ $d['limits']['share']['default'] ?? 50 }} %.</p>
+              {{-- 1.0.3: a slider beside the box; it has no name - the box is what the form sends --}}
+              <input type="range" id="ib-share-slider" class="ib-slider" min="{{ $d['limits']['share']['min'] ?? 10 }}" max="{{ $d['limits']['share']['max'] ?? 100 }}" step="1" value="{{ $d['limits']['share']['value'] ?? 75 }}" aria-label="Share of the cargo hold, in percent">
+              <script>
+                (function () {
+                  var box = document.getElementById('ib-share'), bar = document.getElementById('ib-share-slider');
+                  if (!box || !bar) { return; }
+                  bar.addEventListener('input', function () { box.value = bar.value; });
+                  box.addEventListener('input', function () {
+                    var v = parseInt(box.value, 10);
+                    if (!isNaN(v)) { bar.value = Math.max(+bar.min, Math.min(+bar.max, v)); }
+                  });
+                })();
+              </script>
+              <p class="ib-note">The capacity is the cargo capacity of the subfleet, or else its largest cargo fare. Default {{ $d['limits']['share']['default'] ?? 75 }} %.</p>
             </div>
 
             <div class="ib-switch" id="ib-show-names">

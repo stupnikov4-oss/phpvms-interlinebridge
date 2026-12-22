@@ -61,6 +61,9 @@
         @if($plan['held'] > 0)
           <div class="ib-box" role="alert"><span id="ib-plan-held">{{ $plan['held'] }} partner {{ $plan['held'] === 1 ? 'piece is' : 'pieces are' }} with our pilots now: {{ $plan['held'] === 1 ? 'it is' : 'they are' }} given back to the Bridge first.</span></div>
         @endif
+        @if(($plan['by_hand'] ?? 0) > 0)
+          <p id="ib-plan-hand" class="ib-note">{{ $plan['by_hand'] }} partner {{ $plan['by_hand'] === 1 ? 'piece was' : 'pieces were' }} claimed on the Bridge itself: the site does not give {{ $plan['by_hand'] === 1 ? 'it' : 'them' }} back - {{ $plan['by_hand'] === 1 ? 'it stays' : 'they stay' }} with whoever took {{ $plan['by_hand'] === 1 ? 'it' : 'them' }} there.</p>
+        @endif
         <p>Nothing of phpVMS itself is touched: flights, bookings and reports stay as they are. Afterwards the module is switched off and can be deleted in Admin - Modules.</p>
         <p class="ib-note">Only updating the module? Do not remove the data: delete the module in Admin - Modules and upload the new zip. The key, the settings and the freight stay.</p>
 
