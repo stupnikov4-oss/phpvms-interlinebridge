@@ -215,8 +215,21 @@
               <p class="ib-note">Off: the site sends nothing to the Bridge and reads nothing from it.</p>
             </div>
             <div class="ib-switch">
-              <label><input type="hidden" name="claim" value="0"><input type="checkbox" name="claim" value="1" @if($d['saved']['claim'] ?? false) checked @endif> Take partner freight when a pilot books a flight</label>
-              <p class="ib-note">The freight is claimed on the Bridge at the booking and delivered when the report is accepted. When this is off, nothing new is taken; freight already with a pilot is still delivered, or given back when the booking goes.</p>
+              <label><input type="hidden" name="claim" value="0"><input type="checkbox" name="claim" value="1" @if($d['saved']['claim'] ?? false) checked @endif> Take partner freight automatically</label>
+              <p class="ib-note">The selected policy controls when freight is claimed. Existing freight can still be delivered or returned when new claims are off.</p>
+            </div>
+
+            <div class="form-group">
+              <label for="ib-payload-policy">Interline payload policy</label>
+              <select id="ib-payload-policy" name="payload_policy" class="form-control">
+                <option value="legacy" @selected($d['payload_policy'] === 'legacy')>Legacy booking allocation</option>
+                <option value="included" @selected($d['payload_policy'] === 'included')>Included in generated cargo</option>
+                <option value="additive" @selected($d['payload_policy'] === 'additive')>Added to generated cargo</option>
+              </select>
+              <p class="ib-note">Included and additive freight are allocated when an eligible booked flight is planned in SimBrief.</p>
+              @if($d['payload_notice'])
+                <p class="ib-note">Latest payload notice ({{ $d['payload_notice']['at'] }} UTC) — {{ $d['payload_notice']['message'] }}</p>
+              @endif
             </div>
 
             <div class="form-group">

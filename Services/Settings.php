@@ -75,6 +75,14 @@ class Settings
 
     public const FLIGHTS = ['cargo', 'all'];
 
+    public const LEGACY = 'legacy';
+
+    public const INCLUDED = 'included';
+
+    public const ADDITIVE = 'additive';
+
+    public const PAYLOAD_POLICIES = [self::LEGACY, self::INCLUDED, self::ADDITIVE];
+
     /** Numbers an administrator may change, with [default, min, max]. */
     public const LIMITS = [
         'share' => [75, 10, 100],   // percent of the aircraft's cargo capacity partner freight may take on one flight (1.0.3: 75, was 50)
@@ -102,6 +110,7 @@ class Settings
         }
         $out['airlines'] = [];
         $out['flights'] = 'cargo';
+        $out['payload_policy'] = self::LEGACY;
 
         try {
             $j = $this->readJson(self::FILE);
@@ -120,6 +129,7 @@ class Settings
                 }
                 $out['airlines'] = self::codes($j['airlines'] ?? null);
                 $out['flights'] = in_array($j['flights'] ?? null, self::FLIGHTS, true) ? $j['flights'] : 'cargo';
+                $out['payload_policy'] = self::validPayloadPolicy($j['payload_policy'] ?? null);
             }
         } catch (\Throwable $e) {
             /* a file that cannot be read is a file that says "off" */
@@ -182,6 +192,16 @@ class Settings
     public function flights(): string
     {
         return (string) $this->all()['flights'];
+    }
+
+    public function payloadPolicy(): string
+    {
+        return $this->all()['payload_policy'];
+    }
+
+    private static function validPayloadPolicy(mixed $policy): string
+    {
+        return in_array($policy, self::PAYLOAD_POLICIES, true) ? $policy : self::LEGACY;
     }
 
     /* ---------------------------------------------------------------- the site and its copies */
@@ -447,6 +467,7 @@ class Settings
         $out['airlines'] = self::codes(array_key_exists('airlines', $in) ? $in['airlines'] : ($cur['airlines'] ?? []));
         $flights = array_key_exists('flights', $in) ? $in['flights'] : ($cur['flights'] ?? 'cargo');
         $out['flights'] = in_array($flights, self::FLIGHTS, true) ? $flights : 'cargo';
+        $out['payload_policy'] = self::validPayloadPolicy($in['payload_policy'] ?? $cur['payload_policy'] ?? null);
         $out['saved_at'] = gmdate('Y-m-d\TH:i:s\Z');
         /* the moment the connection was switched on (kept for as long as it stays on): the health check counts
            the hours without an hourly run from it */

@@ -84,8 +84,10 @@
     <p id="ib-intro" class="ib-lead">
       @if($d['member']['code'] !== ''){{ $d['member']['name'] !== '' ? $d['member']['name'] : $d['member']['code'] }} is a member of the Interline Bridge.@endif
       Partner airlines leave freight at our gateways, and we fly it on.
-      @if($d['auto'])Book a flight listed below and the freight waiting for its destination is yours; it is delivered when your report is accepted.@elseif(!$d['rules']) Freight is not taken at a booking right now.@endif
-      @if($d['auto'] && $d['hours'] !== null)Fly it within {{ $d['hours_words'] }} of the booking: after that the Bridge gives it back to its waiting list.@endif
+      @if($d['auto'] && !$d['legacy_payload'])Eligible freight is allocated automatically when a booked flight is planned in SimBrief.
+      @elseif($d['auto'])Book a flight listed below and the freight waiting for its destination is yours; it is delivered when your report is accepted.
+      @elseif(!$d['rules']) Automatic freight allocation is off.@endif
+      @if($d['auto'] && $d['hours'] !== null)Fly freight within {{ $d['hours_words'] }} of the {{ $d['legacy_payload'] ? 'booking' : 'claim' }}. After that the Bridge returns it to the waiting list.@endif
     </p>
 
     @if($d['mine'])

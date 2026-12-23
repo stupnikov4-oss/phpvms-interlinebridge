@@ -94,11 +94,18 @@ class BridgeController extends Controller
             if (is_string($flights) && in_array($flights, Settings::FLIGHTS, true)) {
                 $in['flights'] = $flights;
             }
+            $policy = $request->input('payload_policy');
+            if (in_array($policy, Settings::PAYLOAD_POLICIES, true)) {
+                $in['payload_policy'] = $policy;
+            }
             $settings->save($in);
             $settings->forget();
             $after = $settings->all();
 
             $said = [];
+            if ($after['payload_policy'] !== $before['payload_policy']) {
+                $said[] = 'payload policy set to '.$after['payload_policy'];
+            }
             $names = ['enabled' => 'the connection', 'claim' => 'taking partner freight'];
             /* what is in force is compared, not what is ticked: "claim" ticked long ago comes into force the
                moment the connection is switched on - and that is the thing the administrator has to be told */

@@ -16,6 +16,7 @@ use Modules\InterlineBridge\Services\Freight;
 use Modules\InterlineBridge\Services\Lifecycle;
 use Modules\InterlineBridge\Services\Network;
 use Modules\InterlineBridge\Services\Pages;
+use Modules\InterlineBridge\Services\PayloadPlanning;
 use Modules\InterlineBridge\Services\Settings;
 use Modules\InterlineBridge\Support\Meta;
 
@@ -34,7 +35,7 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         /* One object of each for the length of a request: the settings and the network are read from the disk
            once, and the counter of requests to the Bridge is one. "scoped" makes that true for a process that
            lives longer than one request as well (a queue worker): Laravel drops the objects between two jobs. */
-        foreach ([Settings::class, BridgeApi::class, Network::class, Freight::class, Lifecycle::class] as $service) {
+        foreach ([Settings::class, BridgeApi::class, Network::class, Freight::class, Lifecycle::class, PayloadPlanning::class] as $service) {
             method_exists($this->app, 'scoped') ? $this->app->scoped($service) : $this->app->singleton($service);
         }
     }
@@ -67,6 +68,8 @@ class InterlineBridgeServiceProvider extends ServiceProvider
     private function bootViews(): void
     {
         $this->loadViewsFrom(__DIR__.'/../Resources/views', Meta::VIEWS);
+        View::composer('flights.simbrief_form', fn ($view) => app(PayloadPlanning::class)->capture($view));
+        View::composer('app', fn ($view) => app(PayloadPlanning::class)->scripts($view));
 
         /* The two blocks a theme may put on its own pages: a flight page -
            @includeIf('interlinebridge::blocks.flight', ['flight' => $flight]) - and a row of the list of flights
@@ -136,6 +139,7 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         if (class_exists('App\\Models\\SimBrief')) {
             Event::listen('eloquent.created: App\\Models\\SimBrief', [BookingListener::class, 'plan']);
             Event::listen('eloquent.updated: App\\Models\\SimBrief', [BookingListener::class, 'plan']);
+            Event::listen('eloquent.deleted: App\\Models\\SimBrief', [BookingListener::class, 'planDeleted']);
         }
         foreach (['App\\Events\\PirepPrefiled', 'App\\Events\\PirepAccepted', 'App\\Events\\PirepRejected', 'App\\Events\\PirepCancelled'] as $event) {
             if (class_exists($event)) {

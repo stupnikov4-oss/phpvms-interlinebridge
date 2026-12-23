@@ -26,11 +26,13 @@ final class Meta
 
     public const ADMIN_PREFIX = 'admin/interlinebridge';
 
-    /** The one table of the module. */
+    /** The freight table. */
     public const TABLE = 'ib_lots';
 
+    public const PAYLOAD_PLANS = 'ib_payload_plans';
+
     /** Every table the module owns, in the order they are created (Lifecycle: is it all there, what to remove). */
-    public const TABLES = [self::TABLE];
+    public const TABLES = [self::TABLE, self::PAYLOAD_PLANS];
 
     /**
      * The folder of the module inside storage/app - outside the web folder. In it:

@@ -61,6 +61,8 @@
         @endforeach
       </ul>
       <p class="ib-line ib-muted ib-more">@if($__ibSure === 0)The Bridge has not confirmed the claim yet; the site asks again by itself. @endif It is delivered on the Bridge when your report is accepted.</p>
+    @elseif($ib['served'] && !$ib['legacy_payload'])
+      <p class="ib-line">Eligible freight is allocated automatically when a booked flight is planned in SimBrief.</p>
     @elseif($ib['served'] && !$ib['booked'])
       <p class="ib-line">Partner freight for {{ $ib['arr'] }} {{ $ib['arr_city'] }} may be waiting at {{ $ib['gw'] }}: book this flight and it is yours.@if($ib['hours'] !== null) Fly it within {{ \Modules\InterlineBridge\Services\Pages::hoursWord($ib['hours']) }} of the booking.@endif</p>
       <p class="ib-line ib-more"><a href="{{ url('/interlinebridge') }}">See what waits at our gateways</a></p>
@@ -87,7 +89,7 @@
     @foreach($ib['lost'] as $p)
       <div class="ib-lost" data-why="{{ $p['why'] }}">{{ $p['what'] }}, {{ number_format($p['lb']) }} lb: <span class="ib-tag ib-gone">{{ $p['word'] }}</span> {{ $p['text'] }}</div>
     @endforeach
-    @if($ib['again'])
+    @if($ib['again'] && $ib['legacy_payload'])
       <p class="ib-line ib-more">To take it again, remove your booking of this flight and book it again.</p>
     @endif
   </div>

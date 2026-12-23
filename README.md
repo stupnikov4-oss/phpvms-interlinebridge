@@ -2,10 +2,9 @@
 
 Partner freight of the [Interline Bridge](https://bridge.pac-va.com) on the flights of your phpVMS 7 airline.
 
-When one of your pilots books a cargo flight out of one of your gateways, the module claims the freight that partner
-airlines left there for the flight's destination. When the report of the flight is accepted, the module marks the
-freight delivered on the Bridge. If the booking goes away without a flight, the freight goes back to the Bridge.
-Nobody has to press Claim or Delivered on the Bridge by hand.
+The module claims partner freight automatically for eligible booked flights out of your gateways. The selected
+payload policy controls whether the claim happens at booking or during SimBrief generation. An accepted flight
+report records delivery on the Bridge, and an unused reservation can return to the waiting list.
 
 The Interline Bridge is the freight exchange of Interline Freight Partners, an alliance of virtual airlines. An
 airline needs to be a member and to have an API key of the Bridge. This module is written by AirCrewCentral, a
@@ -32,9 +31,8 @@ member airline, and is free and open source (MIT).
   that waits for this flight's destination but is more than the flight takes is named, with the weight and the
   room left, and why: the share of the cargo hold and whose hold it is counted from.
 - In the list of bookings: one line per flight that carries partner freight.
-- A piece is claimed at the booking and delivered when the report is accepted. When it did not fit the aircraft the
-  booking was counted with, the site looks again as soon as the aircraft is known: when the pilot makes his SimBrief
-  plan, when the booking gets another aircraft, and when he opens the flight in ACARS, before it leaves the gate.
+- Allocation and delivery are automatic. Legacy allocation starts at booking. Included and additive allocation
+  uses the selected aircraft and generated load when the pilot creates a SimBrief OFP.
 - Landed at an alternate: the piece stays on board and is delivered by the next accepted flight to its destination -
   also when phpVMS handles the diversion itself and takes the flight off the report.
 - "Fly it by": the Bridge gives a piece back to its waiting list if it is not delivered within the give-back time
@@ -64,7 +62,7 @@ member airline, and is free and open source (MIT).
 
 1. Download `InterlineBridge-x.y.z.zip` from the [releases](https://github.com/stupnikov4-oss/phpvms-interlinebridge/releases).
 2. Admin > Modules > **Add New**, choose the zip, upload. phpVMS unpacks it, enables the module and creates its
-   table.
+   tables.
 3. Admin > **Interline Bridge** appears in the menu of the admin panel.
 
 (Or unpack the zip into the `modules` folder of phpVMS, so that there is `modules/InterlineBridge/module.json`, and
@@ -86,19 +84,50 @@ administrator. Freight is not taken yet: that is the next switch.
 | Setting | What it does |
 |---|---|
 | Connection to the Interline Bridge | Off: the site sends nothing to the Bridge and reads nothing from it. |
-| Take partner freight when a pilot books a flight | On: a booking claims the freight; an accepted report delivers it. Off: nothing new is taken; freight already with a pilot is still delivered, or given back when the booking goes. |
+| Take partner freight automatically | Allows new claims. Previously claimed freight can still be delivered or returned when new claims are off. |
+| Interline payload policy | **Legacy booking allocation** preserves the default for installed sites. **Included in generated cargo** uses part of the generated freight weight. **Added to generated cargo** increases the freight sent to SimBrief within capacity. |
 | Flights that carry partner freight | **Cargo flights only** (phpVMS flight types F, A, H, M, Q, R, L) or **every flight whose aircraft has a cargo hold**. |
 | Airlines that carry partner freight | Tick the airlines of your site that take part. None ticked: all of them. |
 | Share of the cargo hold | Partner freight may take up to this share of the cargo capacity of the aircraft (10 to 100 %, default 75 %; a box and a slider). A share you saved on this page stays as it is when you update. |
 | Show pilot names in the freight lists | Off (default): the lists of what your airline carries and has delivered name the flight only. On: they also name the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page. |
 
-The cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
+Under **Legacy booking allocation**, cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
 phpVMS reads it), in the weight unit of your site. With an aircraft chosen at the booking, that aircraft counts; else
 the aircraft of the pilot's SimBrief plan for the flight, when a hold is written down for it; otherwise the smallest
 hold among the subfleets of the flight (for a flight without subfleets, among the subfleets of its airline). A pilot who
 plans the flight with SimBrief after the booking gets his aircraft's hold at once. When he opens the flight in ACARS, the
 aircraft he opens it with counts, whatever the booking or the plan said: until the aircraft leaves the gate the site
 takes what still fits.
+
+### Included and additive payload
+
+Run the normal phpVMS module update to install the payload-plan migration. Then choose a payload policy under
+**Admin → Interline Bridge**. Both new policies apply to eligible booked flights planned in phpVMS 7.0.13
+using the stock **seven** or **beta** SimBrief form. Pilots use the usual Generate button.
+
+- **Included** uses whole partner shipments within the generated freight and submits the native load values.
+- **Additive** sends the sum of native freight and confirmed partner freight to SimBrief. It uses the same
+  0.1-thousand-unit freight increments as the native form and counts rounding up against the capacity limit.
+- Both policies use the site's kg or lb setting and apply the configured share to the cargo hold. The module
+  uses the selected subfleet's capacity or the largest effective cargo fare and applies a smaller airframe
+  cargo limit when available. Passenger baggage, native freight, and available payload limits reduce the space
+  available for additive freight. Additive planning requires a known payload limit or a known operating empty
+  weight and MZFW. phpVMS's imported SimBrief airframe data supplies those limits when available.
+- Use the dispatch unit that matches the site setting. For an unknown airframe, missing or invalid load data,
+  insufficient space, or an unconfirmed claim, the pilot gets the normal SimBrief flow. The module's
+  administration page and phpVMS log show the reason. Refresh the SimBrief airframe catalog if the selected
+  profile is absent. Custom themes need the native form and layout hooks used by the stock themes.
+
+The module checks the returned OFP and retains only whole shipments supported by its actual freight and aircraft.
+An OFP discarded through native regeneration can keep its reservations for up to 15 minutes while a fresh load is
+prepared. A fresh preparation starts from phpVMS's generated load. An abandoned preparation, cancelled booking,
+rejected report, or incompatible aircraft can return freight to the Bridge. Already dispatched flight plans are
+read as filed. An ACARS that associates an OFP can use phpVMS's normal association. If it reports only the booked
+flight and aircraft, the module requires a single matching verified OFP before crediting freight. Legacy
+reservations may still complete under the original rules when they have not been taken into a new payload plan.
+
+The module uses phpVMS's native fare, compensation, finance and ACARS export flows. It uses the existing Bridge API
+routes, headers and request bodies.
 
 Your **network** (gateways and the airports beyond them) and your **give-back time** are set on the Connection page
 of the Bridge, not in the module. The module reads them every hour; "Read the network now" reads them at once.
@@ -201,11 +230,27 @@ Notifications) stay pointed at your own Discord.
 
 How often: one short run after a booking, a removed booking, a SimBrief plan, a flight opened in ACARS or an accepted
 report; one run an hour (the cron of phpVMS), and one when you store the key or turn a switch on; every five minutes
-only if a request is waiting to be repeated. Your own page on the Bridge - your network and your give-back time - is
+only if a request is waiting to be repeated. The payload policies also make a bounded Bridge request during SimBrief
+preparation, before the browser submits the load. Your own page on the Bridge - your network and your give-back time - is
 read once an hour; the list of members once a day. The hourly run reads the waiting lists of up to 12 gateways; a
 larger network is read in turn, the list read longest ago first. It also reads the list of what your airline carries
 and the delivered feed (from where the last reading stopped; the first one goes 30 days back), so that freight taken on
 the Bridge itself reaches the lists.
+
+### Payload validation
+
+With the module at `modules/InterlineBridge` in a phpVMS 7.0.13 source checkout, run the automated integration
+tests from the phpVMS root. They use the stock SimBrief routes and views, a test database, and simulated SimBrief
+and Bridge responses.
+
+```sh
+vendor/bin/phpunit modules/InterlineBridge/Tests
+```
+
+For site acceptance, generate an OFP in each policy using a passenger aircraft and a dedicated freighter, then
+import the additive OFP through Stratos or your usual ACARS. Verify the freight in the OFP and the Bridge
+reservation against the selected aircraft and dispatch units. Regenerate on a different tail, cancel an unflown
+booking, and reject a test report to verify the reservations on that site's Bridge connection.
 
 ## A copy of your site
 
@@ -232,20 +277,19 @@ helps you.
 
 ## Update
 
-Do **not** use "Remove all data" for an update. In Admin > Modules, delete the module, then add the new zip. The
-table, the key, the settings and the freight your pilots hold stay where they are. The lines in your theme stay too.
-When the new zip is added, phpVMS runs the migrations of the module it has not run yet (1.0.3 adds three columns to
-the table); until then the module goes on as before and simply does not list freight taken on the Bridge itself.
+In Admin > Modules, delete the module and add the new zip. This preserves your settings, key, freight and theme
+integrations. phpVMS runs pending module migrations when the new zip is added. The **Remove all data** action is
+for uninstalling the module and releasing its reservations.
 
 ## Uninstall
 
 1. Admin > Interline Bridge > **remove all data of the module**, type the confirmation. The freight your pilots hold
-   is given back to the Bridge first; then the table, the files (the key among them), the request log and the
-   migration record are removed, and the module switches itself off.
+   is given back to the Bridge first, followed by removal of the tables, files, request log and migration records.
+   The module then switches itself off.
 2. Admin > Modules: delete the module.
 3. If you put the two lines into your theme, they can stay (they show nothing) or go.
 
-phpVMS itself does not remove the table of a module when the module is deleted, which is why step 1 is there.
+Step 1 removes the module's database tables before phpVMS deletes its files.
 
 ## When something is wrong
 
@@ -264,6 +308,7 @@ The health check at the top of Admin > Interline Bridge names the problem and th
 ## The data of the module
 
 - The table `ib_lots`: one row for each piece of partner freight the site took.
+- The table `ib_payload_plans`: the current Interline preparation and reconciled OFP for each planned booking.
 - The folder `storage/app/interlinebridge/`: the settings, the key, whose key it is, your network as last read,
   what waits at your gateways, when the cron last came by.
 - The request log `storage/logs/interlinebridge.log`: time, request, answer and how long it took; no key, no pilot.

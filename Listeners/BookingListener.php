@@ -2,8 +2,11 @@
 
 namespace Modules\InterlineBridge\Listeners;
 
+use App\Events\PirepPrefiled;
 use Illuminate\Support\Facades\Log;
 use Modules\InterlineBridge\Services\Freight;
+use Modules\InterlineBridge\Services\PayloadPlanning;
+use Modules\InterlineBridge\Services\Settings;
 use Modules\InterlineBridge\Support\Meta;
 
 /**
@@ -39,6 +42,19 @@ class BookingListener
     public function plan($plan): void
     {
         if (is_object($plan) && (string) ($plan->flight_id ?? '') !== '' && (string) ($plan->pirep_id ?? '') === '') {
+            if (app(Settings::class)->payloadPolicy() !== Settings::LEGACY || $plan->wasChanged('ofp_xml')) {
+                app(PayloadPlanning::class)->reconcile($plan);
+            }
+            $this->ask($plan->user_id ?? 0);
+        }
+    }
+
+    public function planDeleted($plan): void
+    {
+        if (app(Settings::class)->payloadPolicy() !== Settings::LEGACY) {
+            if (request()->routeIs('frontend.simbrief.generate_new')) {
+                app(PayloadPlanning::class)->replanning($plan);
+            }
             $this->ask($plan->user_id ?? 0);
         }
     }
@@ -46,6 +62,9 @@ class BookingListener
     /** A flight was opened in ACARS (1.0.4), or a report was accepted, rejected or cancelled: the event carries the report. */
     public function report($event): void
     {
+        if ($event instanceof PirepPrefiled && isset($event->pirep)) {
+            app(PayloadPlanning::class)->noteUnplannedReport($event->pirep);
+        }
         $this->ask(is_object($event) && isset($event->pirep) && is_object($event->pirep) ? ($event->pirep->user_id ?? 0) : 0);
     }
 

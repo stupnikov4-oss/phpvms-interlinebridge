@@ -197,7 +197,8 @@ class Pages
             /* 1.0.3: freight that waits here for this destination but is more than this flight takes - and why */
             $room = null;
             $big = [];
-            if ($served) {
+            $legacy = $this->settings->payloadPolicy() === Settings::LEGACY;
+            if ($served && $legacy) {
                 $room = $this->freight->roomFor((int) $user->id, $flight);
                 $room['room_lb'] = (int) round($room['room_kg'] / self::LB_KG);
                 $room['cap_lb'] = $room['cap_kg'] === null ? null : (int) round($room['cap_kg'] / self::LB_KG);
@@ -224,6 +225,7 @@ class Pages
                 'lost' => $gone, 'again' => $again,
                 'fly_by' => $flyBy, 'fly_by_each' => $each, 'hours' => $this->hours(),
                 'room' => $room, 'too_big' => $big,
+                'legacy_payload' => $legacy,
             ];
         } catch (\Throwable $e) {
             return null;
@@ -342,6 +344,7 @@ class Pages
             'gateways' => [], 'mine' => [], 'lost' => [], 'lately' => [],
             'names' => false, 'claimed' => [], 'claimed_sum' => $zero, 'claimed_more' => 0,
             'delivered' => [], 'delivered_sum' => ['all' => $zero, 'recent' => $zero, 'days' => self::RECENT_DAYS],
+            'legacy_payload' => $this->settings->payloadPolicy() === Settings::LEGACY,
         ];
         try {
             $out['on'] = $this->settings->on('enabled');
@@ -637,6 +640,8 @@ class Pages
             'connection_url' => Meta::CONNECTION_URL, 'bridge_url' => Meta::BRIDGE_URL,
             'giveback' => $this->givebackFacts($s),
             'health' => $this->health(),
+            'payload_policy' => $this->settings->payloadPolicy(),
+            'payload_notice' => PayloadPlanning::lastNotice(),
             'version' => Meta::VERSION,
         ];
         try {

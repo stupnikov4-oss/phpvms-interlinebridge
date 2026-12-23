@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Modules\InterlineBridge\Models\Lot;
+use Modules\InterlineBridge\Models\PayloadPlan;
 use Modules\InterlineBridge\Support\Diversion;
 use Modules\InterlineBridge\Support\Meta;
 
@@ -45,8 +47,8 @@ use Modules\InterlineBridge\Support\Meta;
  * THE QUEUE IS THE LOTS. A lot whose `want` is set is a request the Bridge has not answered yet; it is repeated
  * (1, 2, 4 ... 60 minutes apart) until the Bridge says yes or no. There is no other queue to lose.
  *
- * NOTHING OF phpVMS IS CHANGED. Partner freight is part of the load the flight carries anyway: the payload of
- * the flight, its fares and its finances stay as phpVMS made them.
+ * The legacy policy allocates by booking. Payload policies allocate during SimBrief preparation and require a
+ * confirmed load for delivery. Fares and finances stay as phpVMS made them.
  *
  * THE GIVE-BACK TIME. A piece we claimed and did not deliver is taken back by the Bridge after the hours set on
  * our Connection page there; the Bridge counts them from its own record of the claim. So the claim time the site
@@ -239,6 +241,12 @@ class Freight
         return $this->run($budget, null, false);
     }
 
+    /** Confirm freight for one SimBrief generation within the browser's preparation window. */
+    public function plan(PayloadPlan $plan): array
+    {
+        return $this->run(9, (int) $plan->user_id, false, 2, $plan);
+    }
+
     /**
      * One run. $budget - seconds it may take (a request is started only while the time for its answer is left);
      * $onlyUser - look at the bookings of one pilot only (after a page); $follow - also read what became of the
@@ -246,7 +254,7 @@ class Freight
      * one answer of the Bridge in this run.
      * Returns the report of the run; never throws.
      */
-    public function run(int $budget = 40, ?int $onlyUser = null, bool $follow = true, ?int $wait = null): array
+    public function run(int $budget = 40, ?int $onlyUser = null, bool $follow = true, ?int $wait = null, ?PayloadPlan $plan = null): array
     {
         $this->report = [
             'ran' => false, 'why' => '', 'picked' => 0, 'claimed' => 0, 'released' => 0, 'delivered' => 0, 'lost' => 0, 'moved' => 0,
@@ -284,6 +292,18 @@ class Freight
 
             /* what the reports say - the database only */
             $this->settlePieces();
+            $staleClaims = $plan && Lot::managed()->where('payload_bid_id', $plan->bid_id)
+                ->where('state', Lot::WAITING)->where('want', Lot::CLAIMED)
+                ->update(['want' => Lot::RELEASED, 'tries' => 0, 'next_try_at' => null]) > 0;
+            if ($staleClaims) {
+                // An earlier generation may have reached the Bridge before losing its claim response.
+                $this->report['why'] = 'an earlier generation has unconfirmed claims to return';
+            }
+            if ($follow && Schema::hasTable(Meta::PAYLOAD_PLANS)) {
+                PayloadPlan::where('updated_at', '<', Carbon::now()->subDays(7))->whereNotExists(function ($query) {
+                    $query->from(Meta::TABLE)->whereColumn(Meta::TABLE.'.payload_bid_id', Meta::PAYLOAD_PLANS.'.bid_id')->whereIn('state', Lot::HELD);
+                })->delete();
+            }
 
             if ($this->api->ready()) {
                 $this->who($follow);
@@ -301,13 +321,13 @@ class Freight
                     } elseif ($follow && $this->net->oursDue() && $this->time()) {
                         $this->net->refreshOurs($this->deadline);
                     }
-                    if ($this->settings->on('claim')) {
-                        $this->pick($onlyUser);
+                    if (!$staleClaims && $this->settings->on('claim') && ($plan || $this->settings->payloadPolicy() === Settings::LEGACY)) {
+                        $this->pick($onlyUser, $plan);
                     }
-                    $this->send();
+                    $this->send($plan);
                     if ($follow && $this->report['stopped'] === '') {
                         $this->follow();
-                    } elseif (!$follow) {
+                    } elseif (!$follow && !$plan) {
                         $this->afterClaim();
                     }
                 } elseif ($this->report['stopped'] === '') {
@@ -413,7 +433,7 @@ class Freight
     /* =========================================================== 1. bookings -> pieces to claim */
 
     /** Bookings of flights out of our gateways take the partner freight waiting there for the airport of arrival. */
-    protected function pick(?int $onlyUser): void
+    protected function pick(?int $onlyUser, ?PayloadPlan $plan = null): void
     {
         $net = $this->net->ours();
         $gateways = array_keys($net);
@@ -427,6 +447,9 @@ class Freight
         }
         if ($onlyUser !== null) {
             $q->where('b.user_id', $onlyUser);
+        }
+        if ($plan) {
+            $q->where('b.id', $plan->bid_id);
         }
         $bookings = $q->orderBy('b.id')->limit(200)->get([
             'b.id as bid', 'b.user_id', 'b.flight_id', 'b.aircraft_id', 'b.created_at as booked', 'f.dpt_airport_id as dpt', 'f.arr_airport_id as arr',
@@ -446,13 +469,17 @@ class Freight
                 continue;   // not an airport we carry freight to from this gateway
             }
             $flown = $this->opened((int) $b->user_id, (string) $b->flight_id);
-            if ($flown === false) {
+            if ($flown === false || ($plan && $flown !== null)) {
                 continue;   // the flight has begun - what was not claimed by now does not fly on it
             }
             $b->flown = $flown;   // the aircraft it was opened with in ACARS, when it stands at the gate
             if ($this->left((int) $b->user_id, (string) $b->flight_id, $gw, $arr)) {
                 $this->report['left']++;
                 continue;   // the site carries freight on this booking by rules of its own
+            }
+            $remaining = $plan ? $this->adoptReservations($plan, $gw, $arr) : 0;
+            if ($plan && $remaining <= 0) {
+                continue;
             }
             $pieces = $this->waitingAt($gw);
             if (!$pieces) {
@@ -479,7 +506,8 @@ class Freight
                        again: the give-back time of the Bridge would mean nothing. A booking made after that may. */
                     continue;
                 }
-                if ($p['kg'] > $this->room($b)) {
+                $weight = $plan ? PayloadCapacity::weight($p['lb'], $p['kg'], $plan->load['factor']) : $p['kg'];
+                if ($plan ? ($weight <= 0 || $weight > $remaining) : $weight > $this->room($b)) {
                     continue;   // no room for it on this flight - it waits for the next one
                 }
                 if ($this->left((int) $b->user_id, (string) $b->flight_id, $gw, $arr, $p)) {
@@ -500,14 +528,37 @@ class Freight
                 if (Lot::hasHand()) {
                     $row += ['by_hand' => false, 'hand_pilot' => null, 'hand_flight' => null];   // the site's own piece from now on
                 }
+                if ($plan || $old?->payload_bid_id !== null) {
+                    $row['payload_bid_id'] = $plan?->bid_id;
+                }
                 if ($old) {
                     $old->fill($row)->save();
                 } else {
                     Lot::create($row);
                 }
                 $this->report['picked']++;
+                $remaining -= $weight;
             }
         }
+    }
+
+    private function adoptReservations(PayloadPlan $plan, string $gateway, string $destination): float
+    {
+        $remaining = $plan->load['limit'];
+        $lots = Lot::managed()->where('user_id', $plan->user_id)->where('flight_id', $plan->flight_id)
+            ->where('at', $gateway)->where('gateway', $gateway)->where('state', Lot::CLAIMED)->whereNull('want')
+            ->where(fn ($query) => $query->whereNull('payload_bid_id')->orWhere('payload_bid_id', $plan->bid_id))
+            ->orderBy('id')->get();
+        foreach ($lots as $lot) {
+            $lot->payload_bid_id = $plan->bid_id;
+            $lot->save();
+            $weight = PayloadCapacity::weight($lot->lb, $lot->kg, $plan->load['factor']);
+            if ($lot->dest === $destination && $weight > 0 && $weight <= $remaining) {
+                $remaining -= $weight;
+            }
+        }
+
+        return $remaining;
     }
 
     /** The event a site with freight rules of its own listens to (1.0.4). */
@@ -831,6 +882,16 @@ class Freight
             if ($lot->want === Lot::DELIVERED || $lot->want === Lot::RELEASED) {
                 continue;   // decided already, the Bridge has only to be told
             }
+            if ($lot->payload_bid_id && $lot->at === $lot->gateway) {
+                [$keep, $report] = $this->payloadJourney($lot);
+                if (!$keep) {
+                    // Even an unanswered claim might have reached the Bridge.
+                    $lot->fill(['want' => Lot::RELEASED, 'tries' => 0, 'next_try_at' => null])->save();
+                } elseif ($report !== null) {
+                    $this->fly($lot, $report);
+                }
+                continue;
+            }
             $this->fly($lot);
             if ($lot->want === Lot::DELIVERED) {
                 continue;
@@ -851,8 +912,64 @@ class Freight
         }
     }
 
+    /** Whether to retain a policy reservation, and the accepted report allowed to fly its first leg. */
+    private function payloadJourney(Lot $lot): array
+    {
+        $plan = PayloadPlan::find($lot->payload_bid_id);
+        if (!$plan || $plan->state === PayloadPlan::DECLINED) {
+            return [false, null];
+        }
+
+        $brief = DB::table('simbrief')->where('id', $plan->ofp_id)->where('user_id', $plan->user_id)
+            ->where('aircraft_id', $plan->aircraft_id)->first(['pirep_id', 'flight_id']);
+        $reports = DB::table('pireps')->where('user_id', $plan->user_id)
+            ->where('created_at', '>=', $plan->created_at)
+            ->where(function ($query) use ($plan, $brief) {
+                $pirepId = $plan->pirep_id ?? $brief?->pirep_id;
+                if ($pirepId) {
+                    $query->where('id', $pirepId);
+                } else {
+                    $query->where('flight_id', $plan->flight_id);
+                }
+            })->where('state', '!=', PirepState::DRAFT)->orderBy('created_at')->orderBy('id');
+        $report = $reports->first(['id', 'state', 'aircraft_id', 'dpt_airport_id', 'deleted_at']);
+        if ($report || $plan->pirep_id || $brief?->pirep_id) {
+            if (!$report || $report->deleted_at || !$plan->includes($lot) || $lot->state !== Lot::CLAIMED
+                || (int) $report->aircraft_id !== (int) $plan->aircraft_id || $report->dpt_airport_id !== $lot->at
+                || !in_array((int) $report->state, [self::IN_PROGRESS, self::PAUSED, self::PENDING, self::ACCEPTED], true)) {
+                return [false, null];
+            }
+            if (!$brief?->pirep_id && !$plan->pirep_id
+                && (!$brief || DB::table('simbrief')->where('user_id', $plan->user_id)->where('id', '!=', $plan->ofp_id)
+                    ->where(fn ($query) => $query->where('flight_id', $plan->flight_id)->orWhere('pirep_id', $report->id))->exists())) {
+                return [false, null];
+            }
+            if (!$plan->pirep_id) {
+                $plan->update(['pirep_id' => $report->id]);
+            }
+
+            return [true, (int) $report->state === self::ACCEPTED ? (string) $report->id : null];
+        }
+
+        $bid = DB::table('bids')->where('id', $plan->bid_id)->where('user_id', $plan->user_id)
+            ->where('flight_id', $plan->flight_id)->first(['aircraft_id']);
+        if (!$bid || ($plan->state !== PayloadPlan::REPLANNING
+            && !in_array((int) $bid->aircraft_id, [$plan->load['booked_aircraft'], (int) $plan->aircraft_id], true))) {
+            return [false, null];
+        }
+        if ($plan->state === PayloadPlan::CONFIRMED) {
+            return [$brief?->flight_id === $plan->flight_id && $plan->includes($lot), null];
+        }
+        $started = $plan->state === PayloadPlan::REPLANNING ? $plan->updated_at : $plan->created_at;
+        if (!$started->gt(Carbon::now()->subMinutes(PayloadPlanning::PREPARATION_MINUTES))) {
+            return [false, null];
+        }
+
+        return [$plan->state === PayloadPlan::PREPARING || in_array($lot->id, $plan->load['lots'], true), null];
+    }
+
     /** Carry a piece with every accepted report that took it out of the airport where it stood. */
-    protected function fly(Lot $lot): void
+    protected function fly(Lot $lot, ?string $firstReport = null): void
     {
         for ($i = 0; $i < 8; $i++) {
             $since = $lot->moved_at ?? $lot->created_at;
@@ -863,6 +980,7 @@ class Freight
             $hit = null;
             $reports = DB::table('pireps')->where('user_id', $lot->user_id)->where('state', self::ACCEPTED)->whereNull('deleted_at')
                 ->where('dpt_airport_id', $lot->at)->whereRaw('COALESCE(submitted_at, created_at) > ?', [$since->format('Y-m-d H:i:s')])
+                ->when($i === 0 && $firstReport !== null, fn ($query) => $query->where('id', $firstReport))
                 ->orderByRaw('COALESCE(submitted_at, created_at)')->limit(20)
                 ->get(['id', 'flight_id', 'arr_airport_id', 'alt_airport_id', 'notes', DB::raw('COALESCE(submitted_at, created_at) as flown')]);
             foreach ($reports as $p) {
@@ -945,13 +1063,21 @@ class Freight
 
     /* =========================================================== 3. telling the Bridge */
 
-    protected function send(): void
+    protected function send(?PayloadPlan $plan = null): void
     {
         $now = Carbon::now('UTC');
         /* first what frees freight for the partners, then what is flown, then what is asked for */
         $lots = Lot::whereNotNull('want')->where(function ($w) use ($now) {
             $w->whereNull('next_try_at')->orWhere('next_try_at', '<=', $now);
-        })->orderByRaw("CASE want WHEN 'released' THEN 0 WHEN 'delivered' THEN 1 ELSE 2 END")->orderBy('tries')->orderBy('id')->limit(300)->get();
+        });
+        if ($plan) {
+            $lots->where('payload_bid_id', $plan->bid_id);
+        } elseif (Schema::hasColumn(Meta::TABLE, 'payload_bid_id')) {
+            // Background retries must never quietly add a shipment after the form was sent to SimBrief.
+            $lots->where(fn ($query) => $query->where('want', '!=', Lot::CLAIMED)->orWhereNull('payload_bid_id'));
+        }
+        $lots = $lots->orderByRaw("CASE want WHEN 'released' THEN 0 WHEN 'delivered' THEN 1 ELSE 2 END")
+            ->orderBy('tries')->orderBy('id')->limit(300)->get();
 
         foreach ($lots as $lot) {
             if ($this->report['stopped'] !== '') {

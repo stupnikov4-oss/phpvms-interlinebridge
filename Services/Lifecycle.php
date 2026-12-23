@@ -88,7 +88,7 @@ class Lifecycle
         }
         Lot::forget();
 
-        foreach ([Freight::BUSY, Freight::AGAIN, Freight::NET_TRIED] as $key) {
+        foreach ([Freight::BUSY, Freight::AGAIN, Freight::NET_TRIED, PayloadPlanning::NOTICE] as $key) {
             try {
                 Cache::forget($key);
             } catch (\Throwable $e) {
