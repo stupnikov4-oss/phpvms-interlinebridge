@@ -122,14 +122,22 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         }
     }
 
-    /** A booking made or removed, a report accepted or turned down: a look at the freight of that pilot. */
+    /**
+     * A booking made, removed or given another aircraft, a plan made for a flight, a flight opened in ACARS, a report
+     * accepted or turned down: a look at the freight of that pilot.
+     */
     private function bootEvents(): void
     {
         if (class_exists('App\\Models\\Bid')) {
             Event::listen('eloquent.created: App\\Models\\Bid', [BookingListener::class, 'booking']);
             Event::listen('eloquent.deleted: App\\Models\\Bid', [BookingListener::class, 'booking']);
+            Event::listen('eloquent.updated: App\\Models\\Bid', [BookingListener::class, 'changed']);
         }
-        foreach (['App\\Events\\PirepAccepted', 'App\\Events\\PirepRejected', 'App\\Events\\PirepCancelled'] as $event) {
+        if (class_exists('App\\Models\\SimBrief')) {
+            Event::listen('eloquent.created: App\\Models\\SimBrief', [BookingListener::class, 'plan']);
+            Event::listen('eloquent.updated: App\\Models\\SimBrief', [BookingListener::class, 'plan']);
+        }
+        foreach (['App\\Events\\PirepPrefiled', 'App\\Events\\PirepAccepted', 'App\\Events\\PirepRejected', 'App\\Events\\PirepCancelled'] as $event) {
             if (class_exists($event)) {
                 Event::listen($event, [BookingListener::class, 'report']);
             }
