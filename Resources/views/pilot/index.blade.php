@@ -49,7 +49,7 @@
   #ib-board .ib-head .ib-sum { margin-left: auto; }
   #ib-board details.ib-quiet > summary { opacity: .78; }
   #ib-board .ib-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .15rem 1rem; }
-  #ib-board .ib-tags .ib-tag { margin-left: .25rem; }
+  #ib-board .ib-tags { display: inline-flex; flex-wrap: wrap; gap: .25rem; }
   #ib-board .ib-asof { margin: 0 0 .6rem; }
   #ib-board .ib-more { margin: .75rem 0 0; padding-top: .6rem; border-top: 1px dashed rgba(127, 127, 127, .3); }
   #ib-board .ib-note { padding: .55rem .8rem; border: 1px solid rgba(220, 150, 20, .6); border-radius: .4rem; background: rgba(220, 150, 20, .1); }
@@ -66,6 +66,7 @@
   $dests = fn ($n) => (int) $n.' '.((int) $n === 1 ? 'destination' : 'destinations');
   $usTitle = $d['member']['name'] !== '' ? $d['member']['name'] : 'Our airline';
   $usBy = $d['member']['name'] !== '' ? $d['member']['name'] : 'our airline';
+  $ownRules = 'Carried by the freight rules of this site itself, not by its Interline Bridge module.';
   $pilotOf = fn ($p) => $p['pilot'] ? trim($p['pilot']['ident'].' '.$p['pilot']['name']) : '';
   $one = $d['gateway'] !== null;
   /* the gateway the pilot stands at comes first; the others keep the order of their codes */
@@ -83,8 +84,8 @@
     <p id="ib-intro" class="ib-lead">
       @if($d['member']['code'] !== ''){{ $d['member']['name'] !== '' ? $d['member']['name'] : $d['member']['code'] }} is a member of the Interline Bridge.@endif
       Partner airlines leave freight at our gateways, and we fly it on.
-      @if($d['auto'])Book a flight listed below and the freight waiting for its destination is yours; it is delivered when your report is accepted.@else Freight is not taken at a booking right now.@endif
-      @if($d['hours'] !== null)Fly it within {{ $d['hours_words'] }} of the booking: after that the Bridge gives it back to its waiting list.@endif
+      @if($d['auto'])Book a flight listed below and the freight waiting for its destination is yours; it is delivered when your report is accepted.@elseif(!$d['rules']) Freight is not taken at a booking right now.@endif
+      @if($d['auto'] && $d['hours'] !== null)Fly it within {{ $d['hours_words'] }} of the booking: after that the Bridge gives it back to its waiting list.@endif
     </p>
 
     @if($d['mine'])
@@ -191,20 +192,22 @@
               {{ $ships($g['sum']['n']) }}, {{ $lbkg($g['sum']['lb'], $g['sum']['kg']) }}
               <span class="ib-muted">for {{ $g['lanes_waiting'] === $g['lanes_n'] ? ($g['lanes_n'] === 1 ? '1 destination' : 'all '.$g['lanes_n'].' destinations') : $g['lanes_waiting'].' of '.$dests($g['lanes_n']) }}</span>
             @elseif($g['lanes_n'] > 0)
-              <span class="ib-muted">Nothing waiting, {{ $dests($g['lanes_n']) }}</span>
+              <span class="ib-muted">{{ $g['as_of'] ? 'Nothing waiting' : 'Not read yet' }}, {{ $dests($g['lanes_n']) }}</span>
             @else
               <span class="ib-muted">No flight to book from here yet</span>
             @endif
           </span>
         </summary>
         <div class="card-body">
+          @if($g['as_of'] || $g['lanes_n'] > 0)
           <p class="ib-asof ib-small ib-muted">
             @if($g['as_of'])
               As of {{ gmdate('D j M, H:i', $g['as_of']) }} UTC.
             @else
-              Not read from the Bridge yet.
+              Not read from the Bridge yet: the site reads what waits at the gateways every hour.
             @endif
           </p>
+          @endif
           <div class="ib-gateway" data-gw="{{ $g['gw'] }}">
             @foreach($g['lanes'] as $l)
               <div class="ib-lane" data-to="{{ $l['to'] }}" data-n="{{ $l['sum']['n'] }}">
@@ -213,7 +216,7 @@
                   @if($l['sum']['n'] > 0)
                     <span>{{ $ships($l['sum']['n']) }}, {{ $lbkg($l['sum']['lb'], $l['sum']['kg']) }}</span>
                   @else
-                    <span class="ib-muted">nothing waiting</span>
+                    <span class="ib-muted">{{ $g['as_of'] ? 'nothing waiting' : 'not read yet' }}</span>
                   @endif
                 </p>
                 <div class="ib-flights ib-small">
@@ -234,7 +237,7 @@
               </div>
             @endforeach
           </div>
-          @if(!$g['lanes'])
+          @if(!$g['lanes'] && ($g['as_of'] || $g['lanes_n'] === 0))
             <p class="ib-none ib-muted mb-0">@if($g['lanes_n'] === 0)No flight of ours goes from {{ $g['gw'] }} to the airports beyond it yet.@else Nothing is waiting at {{ $g['gw'] }} right now.@endif</p>
           @endif
           @if(!$one)
@@ -268,7 +271,7 @@
                   <span><span class="ib-what">{{ $p['what'] }}</span>, {{ $lbkg($p['lb'], $p['kg']) }}, {{ $p['pcs'] }} {{ $p['pcs'] === 1 ? 'piece' : 'pieces' }}{{ $p['from'] !== '' ? ', from '.$p['from'] : '' }}</span>
                   <span class="ib-tags">
                     @if($p['mine'])<span class="ib-tag ib-good">yours</span>@endif
-                    @if($p['hand'])<span class="ib-tag ib-hand" title="Claimed on the Bridge itself (by hand on its page, or by the Bridge), not through this site. The Bridge counts it as ours; this site does not deliver it or give it back.">claimed on the Bridge</span>@endif
+                    @if($p['hand'])<span class="ib-tag ib-hand" title="{{ $p['taken'] !== '' ? $ownRules : 'Claimed on the Bridge itself (by hand on its page, or by the Bridge), not through this site. The Bridge counts it as ours; this site does not deliver it or give it back.' }}">{{ $p['taken'] !== '' ? $p['taken'] : 'claimed on the Bridge' }}</span>@endif
                     @if($p['arrived'])
                       <span class="ib-tag ib-good" title="The report brought it to its destination; the Bridge is being told.">arrived</span>
                     @elseif($p['leaving'])
@@ -307,7 +310,7 @@
                   <span><span class="ib-what">{{ $p['what'] }}</span>, {{ $lbkg($p['lb'], $p['kg']) }}{{ $p['from'] !== '' ? ', for '.$p['from'] : '' }}</span>
                   <span class="ib-tags">
                     @if($p['mine'])<span class="ib-tag ib-good">yours</span>@endif
-                    @if($p['hand'])<span class="ib-tag ib-hand" title="Delivered on the Bridge itself (by hand on its page, or by the Bridge from a flight report), not through this site.">delivered on the Bridge</span>@endif
+                    @if($p['hand'])<span class="ib-tag ib-hand" title="{{ $p['taken'] !== '' ? $ownRules : 'Delivered on the Bridge itself (by hand on its page, or by the Bridge from a flight report), not through this site.' }}">{{ $p['taken'] !== '' ? $p['taken'] : 'delivered on the Bridge' }}</span>@endif
                     @if($p['at'])<span class="ib-small ib-muted">{{ gmdate('D j M, H:i', $p['at']) }} UTC</span>@endif
                   </span>
                 </div>
