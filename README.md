@@ -32,8 +32,11 @@ member airline, and is free and open source (MIT).
   that waits for this flight's destination but is more than the flight takes is named, with the weight and the
   room left, and why: the share of the cargo hold and whose hold it is counted from.
 - In the list of bookings: one line per flight that carries partner freight.
-- A piece is claimed at the booking and delivered when the report is accepted. Landed at an alternate: the piece
-  stays on board and is delivered by the next accepted flight to its destination.
+- A piece is claimed at the booking and delivered when the report is accepted. When it did not fit the aircraft the
+  booking was counted with, the site looks again as soon as the aircraft is known: when the pilot makes his SimBrief
+  plan, when the booking gets another aircraft, and when he opens the flight in ACARS, before it leaves the gate.
+- Landed at an alternate: the piece stays on board and is delivered by the next accepted flight to its destination -
+  also when phpVMS handles the diversion itself and takes the flight off the report.
 - "Fly it by": the Bridge gives a piece back to its waiting list if it is not delivered within the give-back time
   your airline set on the Bridge. The pages tell the pilot the moment.
 
@@ -92,8 +95,10 @@ administrator. Freight is not taken yet: that is the next switch.
 The cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
 phpVMS reads it), in the weight unit of your site. With an aircraft chosen at the booking, that aircraft counts; else
 the aircraft of the pilot's SimBrief plan for the flight, when a hold is written down for it; otherwise the smallest
-hold among the subfleets of the flight (for a flight without subfleets, among the subfleets of its airline). A pilot who plans the flight with
-SimBrief before it starts gets his aircraft's hold at the next run.
+hold among the subfleets of the flight (for a flight without subfleets, among the subfleets of its airline). A pilot who
+plans the flight with SimBrief after the booking gets his aircraft's hold at once. When he opens the flight in ACARS, the
+aircraft he opens it with counts, whatever the booking or the plan said: until the aircraft leaves the gate the site
+takes what still fits.
 
 Your **network** (gateways and the airports beyond them) and your **give-back time** are set on the Connection page
 of the Bridge, not in the module. The module reads them every hour; "Read the network now" reads them at once.
@@ -129,6 +134,51 @@ extends seven: a folder `resources/views/layouts/mytheme/` with a `theme.json` o
 `{"name": "mytheme", "extends": "seven"}` and copies of only these two files, then choose it in Admin > Settings >
 General > Theme.
 
+## A site with freight rules of its own
+
+Most sites need nothing from this section. It is for a site that already carries freight by rules of its own -
+contracts, charters, a cargo module - and wants some bookings to stay with those rules.
+
+Before the module takes partner freight for a booking, it asks: it sends the event `interlinebridge.booking` with
+one object - `user_id`, `flight_id`, `dpt`, `arr` (the two airports of the flight, in capitals), `shipment` and
+`kg`. A listener that answers `false` keeps what it is asked about. Any other answer, or no listener at all, leaves
+it to the module.
+
+- `shipment` is `null`: the question is about the booking as a whole. `false` - the module takes no partner freight
+  for this booking and says nothing about it on the page of the flight.
+- `shipment` is the ID of a shipment on the Bridge and `kg` its weight: the module is about to take this very piece
+  for the booking - or to take it up again, when the Bridge shows that your airline carries a piece the module had
+  written off. `false` - the module leaves the piece alone. If your airline does carry it, it is listed as "claimed
+  on the Bridge", like any freight the module did not take itself - unless your site says better (below).
+
+```php
+// in the boot() of a service provider of your own module
+Event::listen('interlinebridge.booking', function ($booking) {
+    // your own rule; for example: this flight is a leg of a contract of this pilot
+    return MyContracts::hasLeg($booking->user_id, $booking->flight_id) ? false : null;
+});
+```
+
+- Every listener is asked, and one `false` is enough.
+- The question about a booking is also asked for the page of a flight before it is booked, so the answer must not
+  depend on the booking being there.
+- A listener that throws: what it was asked about is left alone in that run, and the site log says so (once in ten
+  minutes). Two programs claiming the same freight would be worse than a claim made an hour later.
+- Freight the module already holds for a booking stays with it: it is delivered or given back as always.
+- The run counts the bookings left: "bookings left to the site's own freight rules" after "Run now", `left` in the
+  report of `php artisan interline sync`.
+
+The page of the pilots lists everything your airline carries, also what your own rules took. To have it named, listen to
+`interlinebridge.taken`: the listener is given the IDs of the listed shipments the module did not take itself, and answers
+with a few words (up to 40 characters) for those it knows. They are shown instead of "claimed on the Bridge" and "delivered
+on the Bridge".
+
+```php
+Event::listen('interlinebridge.taken', function (array $shipments) {
+    return MyContracts::carrying($shipments);   // for example ['PAC-1234' => 'on a contract']
+});
+```
+
 ## Discord
 
 The module does not post to Discord, and nothing has to be set up for it. The Bridge itself posts new freight at your
@@ -149,12 +199,13 @@ Notifications) stay pointed at your own Discord.
 - Never a name, an e-mail address or anything else of a pilot. The API key goes only to the Bridge, over HTTPS,
   in the header of the request; the open pages are read without it.
 
-How often: one short run after a booking, a removed booking or an accepted report; one run an hour (the cron of
-phpVMS); every five minutes only if a request is waiting to be repeated. Your own page on the Bridge - your network
-and your give-back time - is read once an hour; the list of members once a day. The hourly run reads the waiting
-lists of up to 12 gateways; a larger network is read in turn, the list read longest ago first. It also reads the
-list of what your airline carries and the delivered feed (from where the last reading stopped; the first one goes
-30 days back), so that freight taken on the Bridge itself reaches the lists.
+How often: one short run after a booking, a removed booking, a SimBrief plan, a flight opened in ACARS or an accepted
+report; one run an hour (the cron of phpVMS), and one when you store the key or turn a switch on; every five minutes
+only if a request is waiting to be repeated. Your own page on the Bridge - your network and your give-back time - is
+read once an hour; the list of members once a day. The hourly run reads the waiting lists of up to 12 gateways; a
+larger network is read in turn, the list read longest ago first. It also reads the list of what your airline carries
+and the delivered feed (from where the last reading stopped; the first one goes 30 days back), so that freight taken on
+the Bridge itself reaches the lists.
 
 ## A copy of your site
 

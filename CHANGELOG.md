@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.4 - 2026-12-23
+
+The aircraft chosen after the booking counts at once (issue #2), diversions phpVMS handles itself, and sites that also
+carry freight by rules of their own.
+
+- The site looks for freight again as soon as the aircraft of a booking is known: when the pilot makes or renews his
+  SimBrief plan, when the booking gets another aircraft, and when he opens the flight in ACARS - then with the aircraft
+  he opens it with, until it leaves the gate. Before, the site looked only at the booking and once an hour: a pilot who
+  booked, planned a B748 and left within the hour flew with the freight that fits the smallest aircraft of his airline.
+- A site with freight rules of its own (contracts, charters) can keep a booking for itself, or a single piece: a
+  listener of the event `interlinebridge.booking` that answers `false`. The module then takes no partner freight
+  for that booking and says nothing on the page of that flight - or leaves that one piece alone; everything else
+  works as before. A listener of `interlinebridge.taken` names the freight those rules carry in the lists of the
+  pilots' page. See "A site with freight rules of its own" in the README. A site without such listeners sees no change.
+- A diversion phpVMS handled itself ("Handle pirep diversion" in Admin > Settings): phpVMS closes the report on
+  the airport of the landing and takes the flight off it, so the module did not know the report and gave the
+  freight back while it was on board. Now the piece stays on board at the alternate and is delivered by the next
+  accepted flight to its destination - as it already did for a diverted report that kept its flight.
+- The first run no longer waits for the hour: after the key is stored with "Switch the connection on ...", and when the
+  connection or "take partner freight" is switched on, the site reads what waits at your gateways right away - and, with
+  "take partner freight" on, looks at the bookings made before. A gateway that was not read yet says so on the page of
+  the pilots; before, it said "Nothing waiting".
+- While "take partner freight" is off, the page of the pilots no longer names a time to fly the freight by; and on a site
+  with freight rules of its own it does not say that no freight is taken.
+- "Run now" and `php artisan interline sync` count the bookings left to the site.
+- No change of the database. To update from 1.0.x: delete the module in Admin - Modules WITHOUT "Remove all data",
+  then upload the new zip. The key, the settings and the freight stay.
+
 ## 1.0.3 - 2026-12-22
 
 Freight your airline took on the Bridge itself is in the lists too, as asked in issue #2.
