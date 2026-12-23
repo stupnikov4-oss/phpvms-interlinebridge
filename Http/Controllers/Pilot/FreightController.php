@@ -6,6 +6,7 @@ use App\Contracts\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Modules\InterlineBridge\Services\Pages;
+use Modules\InterlineBridge\Services\Settings;
 use Modules\InterlineBridge\Support\Meta;
 
 /**
@@ -19,8 +20,10 @@ use Modules\InterlineBridge\Support\Meta;
  */
 class FreightController extends Controller
 {
-    public function index(Pages $pages)
+    public function index(Pages $pages, Settings $settings)
     {
+        $this->checkBoard($settings);
+
         return view(Meta::VIEWS.'::pilot.index', ['d' => $pages->board(Auth::user())]);
     }
 
@@ -28,8 +31,16 @@ class FreightController extends Controller
      * The page of one gateway. A code that is not a gateway of ours (it left our network, the address was typed
      * wrong) gets the page of all gateways, which says so - a link kept from last month still leads somewhere.
      */
-    public function gateway(Request $request, Pages $pages, string $gw)
+    public function gateway(Request $request, Pages $pages, Settings $settings, string $gw)
     {
+        $this->checkBoard($settings);
+
         return view(Meta::VIEWS.'::pilot.index', ['d' => $pages->board(Auth::user(), ['gateway' => $gw, 'all' => $request->boolean('all')])]);
+    }
+
+    /** Administrators retain access from the admin page even when the pilot board is hidden. */
+    private function checkBoard(Settings $settings): void
+    {
+        abort_unless($settings->pilotInterface() === Settings::PILOT_FULL || Auth::user()?->hasRole('admin'), 404);
     }
 }

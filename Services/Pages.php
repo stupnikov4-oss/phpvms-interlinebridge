@@ -86,6 +86,9 @@ class Pages
 
     protected static ?int $lostFor = null;
 
+    /** Confirmed, managed freight weights by pilot and flight, cached only on this request's Pages instance. */
+    protected array $pilotSummary = [];
+
     /** Seconds without an hourly run after which the health check says the cron of phpVMS does not seem to run. */
     public const CRON_LATE = 10800;
 
@@ -264,6 +267,31 @@ class Pages
             }
 
             return $sum['n'] > 0 || $sum['lost'] > 0 ? $sum : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /** Summary mode: only locally confirmed reservations, without a pending release or delivery. No shipment details. */
+    public function summaryForFlight($user, $flight): ?array
+    {
+        try {
+            $uid = (int) ($user->id ?? 0);
+            $fid = (string) ($flight->id ?? '');
+            if ($uid <= 0 || $fid === '' || !Lot::ready()) {
+                return null;
+            }
+            if (!array_key_exists($uid, $this->pilotSummary)) {
+                $weights = [];
+                foreach (Lot::managed()->where('user_id', $uid)->where('state', Lot::CLAIMED)->whereNull('want')
+                    ->whereNotNull('flight_id')->selectRaw('flight_id, SUM(lb) AS lb, SUM(kg) AS kg')->groupBy('flight_id')->get() as $row) {
+                    $weights[(string) $row->flight_id] = ['lb' => (int) $row->lb, 'kg' => (int) $row->kg];
+                }
+                $this->pilotSummary[$uid] = $weights;
+            }
+            $weight = $this->pilotSummary[$uid][$fid] ?? null;
+
+            return $weight && ($weight['lb'] > 0 || $weight['kg'] > 0) ? $weight : null;
         } catch (\Throwable $e) {
             return null;
         }
@@ -634,6 +662,7 @@ class Pages
             'last' => $this->lastRequest($s['last_request'] ?? null),
             'airlines' => [], 'site_airlines' => [], 'flights' => (string) ($s['flights'] ?? 'cargo'),
             'saved' => [], 'show' => array_fill_keys(Settings::SHOWS, false), 'file' => (bool) ($s['file'] ?? false),
+            'pilot_interface' => Settings::PILOT_FULL,
             'connection_url' => Meta::CONNECTION_URL, 'bridge_url' => Meta::BRIDGE_URL,
             'giveback' => $this->givebackFacts($s),
             'health' => $this->health(),
@@ -646,6 +675,7 @@ class Pages
             }
             $out['airlines'] = array_values((array) ($all['airlines'] ?? []));
             $out['saved'] = $this->settings->saved();
+            $out['pilot_interface'] = $this->settings->pilotInterface();
             foreach (Settings::SHOWS as $k) {
                 $out['show'][$k] = $this->settings->show($k);
             }

@@ -261,9 +261,19 @@
               <p class="ib-note">The capacity is the cargo capacity of the subfleet, or else its largest cargo fare. Default {{ $d['limits']['share']['default'] ?? 75 }} %.</p>
             </div>
 
+            <div class="form-group" id="ib-pilot-interface">
+              <label>Pilot interface</label>
+              <div class="radio"><label><input type="radio" name="pilot_interface" value="full" @if(($d['pilot_interface'] ?? 'full') === 'full') checked @endif> Full visibility</label></div>
+              <p class="ib-note">Show the freight board, shipment details, and flight and booking indicators.</p>
+              <div class="radio"><label><input type="radio" name="pilot_interface" value="summary" @if(($d['pilot_interface'] ?? 'full') === 'summary') checked @endif> Flight summary only</label></div>
+              <p class="ib-note">Show only confirmed reserved cargo weight in the flight and booking blocks.</p>
+              <div class="radio"><label><input type="radio" name="pilot_interface" value="background" @if(($d['pilot_interface'] ?? 'full') === 'background') checked @endif> Background operation</label></div>
+              <p class="ib-note">Hide pilot-facing Interline freight pages and blocks. All three modes leave automatic freight processing and normal flight planning unchanged.</p>
+            </div>
+
             <div class="ib-switch" id="ib-show-names">
               <label><input type="hidden" name="names" value="0"><input type="checkbox" name="names" value="1" @if($d['show']['names'] ?? false) checked @endif> Show pilot names in the freight lists</label>
-              <p class="ib-note">The page Interline freight lists what your airline carries now and what it has delivered. Off: each piece names its flight only. On: it also names the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page.</p>
+              <p class="ib-note">The freight board lists what your airline carries now and what it has delivered. Off: each piece names its flight only. On: it also names the pilot ID and name as phpVMS shows it (first name and last initial). This preference is retained if the pilot board is hidden; administrators can still open the board.</p>
             </div>
 
             <button type="submit" class="btn btn-success">Save</button>
@@ -283,7 +293,7 @@
               <li>No freight has been taken yet.</li>
             @endforelse
           </ul>
-          <p class="ib-note">Pilots see the freight on the page <a href="{{ url('/interlinebridge') }}">Interline freight</a>, on the page of a flight and in their bookings when the theme shows the two blocks of the module (see the README).</p>
+          <p class="ib-note">Administrators can always open the <a href="{{ url('/interlinebridge') }}">Interline freight board</a>. Pilot access and the optional theme blocks depend on the selected Pilot interface mode (see the README).</p>
 
           <div class="ib-danger-zone">
             <h5>Removing the module</h5>

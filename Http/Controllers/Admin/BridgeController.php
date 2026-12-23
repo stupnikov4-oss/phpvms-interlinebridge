@@ -94,6 +94,10 @@ class BridgeController extends Controller
             if (is_string($flights) && in_array($flights, Settings::FLIGHTS, true)) {
                 $in['flights'] = $flights;
             }
+            $pilotInterface = $request->input('pilot_interface');
+            if (is_string($pilotInterface) && in_array($pilotInterface, Settings::PILOT_INTERFACES, true)) {
+                $in['pilot_interface'] = $pilotInterface;
+            }
             $settings->save($in);
             $settings->forget();
             $after = $settings->all();
@@ -115,6 +119,9 @@ class BridgeController extends Controller
                 if ((bool) ($after[$k] ?? false) !== (bool) ($before[$k] ?? false)) {
                     $said[] = $name.': '.(!empty($after[$k]) ? 'ON' : 'off');
                 }
+            }
+            if ($before['pilot_interface'] !== $after['pilot_interface']) {
+                $said[] = 'pilot interface: '.$after['pilot_interface'];
             }
             $note = '';
             if ($after['enabled'] && !$settings->hasKey()) {

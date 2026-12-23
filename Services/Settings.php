@@ -23,6 +23,8 @@ use Modules\InterlineBridge\Support\Meta;
  *   share     percent of the cargo capacity of the aircraft partner freight may take on one flight.
  *
  * What the pages show (it talks to nobody, so it holds with the connection off and on a copy of the site too):
+ *   pilot_interface  full (the existing pages and blocks), summary (confirmed reserved weight only), or
+ *                    background (no pilot freight interface). This setting never changes freight processing.
  *   names     the page of the pilots names the pilot beside the freight the airline carries and has delivered -
  *             his pilot ID and his name the way phpVMS shows it to other pilots. Off - the flight is named,
  *             never a pilot.
@@ -75,6 +77,14 @@ class Settings
 
     public const FLIGHTS = ['cargo', 'all'];
 
+    public const PILOT_FULL = 'full';
+
+    public const PILOT_SUMMARY = 'summary';
+
+    public const PILOT_BACKGROUND = 'background';
+
+    public const PILOT_INTERFACES = [self::PILOT_FULL, self::PILOT_SUMMARY, self::PILOT_BACKGROUND];
+
     /** Numbers an administrator may change, with [default, min, max]. */
     public const LIMITS = [
         'share' => [75, 10, 100],   // percent of the aircraft's cargo capacity partner freight may take on one flight (1.0.3: 75, was 50)
@@ -102,6 +112,7 @@ class Settings
         }
         $out['airlines'] = [];
         $out['flights'] = 'cargo';
+        $out['pilot_interface'] = self::PILOT_FULL;
 
         try {
             $j = $this->readJson(self::FILE);
@@ -120,6 +131,8 @@ class Settings
                 }
                 $out['airlines'] = self::codes($j['airlines'] ?? null);
                 $out['flights'] = in_array($j['flights'] ?? null, self::FLIGHTS, true) ? $j['flights'] : 'cargo';
+                $out['pilot_interface'] = in_array($j['pilot_interface'] ?? null, self::PILOT_INTERFACES, true)
+                    ? $j['pilot_interface'] : self::PILOT_FULL;
             }
         } catch (\Throwable $e) {
             /* a file that cannot be read is a file that says "off" */
@@ -182,6 +195,12 @@ class Settings
     public function flights(): string
     {
         return (string) $this->all()['flights'];
+    }
+
+    /** Presentation only: existing installations start in Full visibility. */
+    public function pilotInterface(): string
+    {
+        return (string) $this->all()['pilot_interface'];
     }
 
     /* ---------------------------------------------------------------- the site and its copies */
@@ -447,6 +466,10 @@ class Settings
         $out['airlines'] = self::codes(array_key_exists('airlines', $in) ? $in['airlines'] : ($cur['airlines'] ?? []));
         $flights = array_key_exists('flights', $in) ? $in['flights'] : ($cur['flights'] ?? 'cargo');
         $out['flights'] = in_array($flights, self::FLIGHTS, true) ? $flights : 'cargo';
+        $previousInterface = in_array($cur['pilot_interface'] ?? null, self::PILOT_INTERFACES, true)
+            ? $cur['pilot_interface'] : self::PILOT_FULL;
+        $out['pilot_interface'] = in_array($in['pilot_interface'] ?? null, self::PILOT_INTERFACES, true)
+            ? $in['pilot_interface'] : $previousInterface;
         $out['saved_at'] = gmdate('Y-m-d\TH:i:s\Z');
         /* the moment the connection was switched on (kept for as long as it stays on): the health check counts
            the hours without an hourly run from it */
