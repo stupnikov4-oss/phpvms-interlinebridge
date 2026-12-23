@@ -121,6 +121,11 @@ class BridgeController extends Controller
                 $note = ' No API key is stored yet: nothing is sent until there is one.';
             }
             $this->note('settings saved'.($said ? ': '.implode('; ', $said) : ''));
+            /* 1.0.4: a switch that has just come into force does not wait for the next hour: the bookings made before are
+               looked at right after this answer. It counts as a press of "Run now" */
+            if ((($after['enabled'] && !$before['enabled']) || ($after['claim'] && !$before['claim'])) && $settings->hasKey() && !$this->tooOften('sync')) {
+                app(Freight::class)->soon();
+            }
 
             return $this->back('ok', ($said ? 'Saved - '.implode('; ', $said).'.' : 'Saved.').$note);
         } catch (\Throwable $e) {
@@ -174,8 +179,12 @@ class BridgeController extends Controller
         if (!$ok) {
             return $this->back('bad', $said.' The connection is on. '.$who);
         }
+        $net = $this->readNetwork($net)[1];
+        /* 1.0.4: the first whole run follows this answer - the page of the pilots shows what waits at our gateways at once.
+           Freight is taken only if "take partner freight" is on, as in every run */
+        app(Freight::class)->soon();
 
-        return $this->back('ok', $said.' The connection is on. '.$who.' '.$this->readNetwork($net)[1]);
+        return $this->back('ok', $said.' The connection is on. '.$who.' '.$net);
     }
 
     /** Remove the key. */
@@ -250,7 +259,7 @@ class BridgeController extends Controller
             return $this->back('bad', 'The run did not go through: '.($r['why'] !== '' ? $r['why'] : 'it could not start').'.');
         }
         $parts = [];
-        foreach (['picked' => 'taken for a booking', 'claimed' => 'confirmed by the Bridge', 'delivered' => 'delivered', 'released' => 'given back', 'lost' => 'no longer ours', 'moved' => 'flown on', 'recovered' => 'found again', 'by_hand' => 'taken on the Bridge itself'] as $k => $word) {
+        foreach (['picked' => 'taken for a booking', 'claimed' => 'confirmed by the Bridge', 'delivered' => 'delivered', 'released' => 'given back', 'lost' => 'no longer ours', 'moved' => 'flown on', 'recovered' => 'found again', 'by_hand' => 'taken on the Bridge itself', 'left' => 'bookings left to the site\'s own freight rules'] as $k => $word) {
             if ((int) $r[$k] > 0) {
                 $parts[] = $word.' '.(int) $r[$k];
             }
