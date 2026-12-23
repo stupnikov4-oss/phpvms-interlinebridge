@@ -7,8 +7,10 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Modules\InterlineBridge\Models\Lot;
+use Modules\InterlineBridge\Support\Diversion;
 use Modules\InterlineBridge\Support\Meta;
 
 /**
@@ -21,6 +23,8 @@ use Modules\InterlineBridge\Support\Meta;
  *  1. A booking of a flight out of one of our gateways to an airport we carry freight to claims the partner
  *     freight that waits there for that airport - as much as the aircraft has room for. The Bridge is told the
  *     pilot's id and the flight - no name.
+ *     The aircraft may become known only later - a SimBrief plan, another aircraft in the booking, the flight opened
+ *     in ACARS: then the freight is looked at again at once (1.0.4), until the aircraft leaves the gate.
  *  2. The booking is gone and no flight came of it (or its report was rejected, cancelled, deleted) - Release.
  *     phpVMS removes the booking when the report is FILED - that is a flight, not a refusal.
  *  3. An accepted report that lands at the destination of a piece - Delivered. A landing anywhere else (an
@@ -90,6 +94,9 @@ class Freight
      */
     public const AFTER_PAGE_LOCK = 3;
 
+    /** 1.0.4: a page of the administrator and the whole run right after it (soon) - seconds they may take together. */
+    public const SOON = 25;
+
     /**
      * Seconds the clock of the Bridge may be ahead of ours for a time of its to be taken as it stands. A claim
      * time further ahead is not taken: it would promise a pilot more time than he has.
@@ -151,6 +158,9 @@ class Freight
     /** Pilots a run has been asked for in this request and has not been made yet. */
     protected static array $asked = [];
 
+    /** 1.0.4: a whole run has been asked for in this request and has not been made yet (soon). */
+    protected static bool $soon = false;
+
     public function __construct(
         protected Settings $settings,
         protected BridgeApi $api,
@@ -176,6 +186,29 @@ class Freight
             });
         } catch (\Throwable $e) {
             $this->log('error', 'later: '.mb_substr($e->getMessage(), 0, 200));
+        }
+    }
+
+    /**
+     * 1.0.4: ask for one whole run - what the hourly run does - right after the answer of the site. For the
+     * administrator who has just made the connection or turned a switch on: what waits at our gateways is on the page
+     * of the pilots at once, and the bookings made before are looked at now, not with the next hour. One run a request,
+     * however often it is asked for; nothing without a key or with the connection switched off. Never throws.
+     */
+    public function soon(): void
+    {
+        try {
+            if (self::$soon || !Lot::ready() || !$this->settings->on('enabled') || !$this->settings->hasKey()) {
+                return;
+            }
+            self::$soon = true;
+            app()->terminating(function () {
+                self::$soon = false;
+                $spent = microtime(true) - (float) ($_SERVER['REQUEST_TIME_FLOAT'] ?? microtime(true));
+                $this->run((int) max(self::AFTER_PAGE, self::SOON - $spent));
+            });
+        } catch (\Throwable $e) {
+            $this->log('error', 'soon: '.mb_substr($e->getMessage(), 0, 200));
         }
     }
 
@@ -217,7 +250,7 @@ class Freight
     {
         $this->report = [
             'ran' => false, 'why' => '', 'picked' => 0, 'claimed' => 0, 'released' => 0, 'delivered' => 0, 'lost' => 0, 'moved' => 0,
-            'recovered' => 0, 'by_hand' => 0, 'waits' => 0, 'stopped' => '', 'calls' => 0,
+            'recovered' => 0, 'by_hand' => 0, 'left' => 0, 'waits' => 0, 'stopped' => '', 'calls' => 0,
         ];
         try {
             if (!Lot::ready()) {
@@ -412,10 +445,14 @@ class Freight
             if (!in_array($arr, $net[$gw] ?? [], true)) {
                 continue;   // not an airport we carry freight to from this gateway
             }
-            /* the flight has begun - what was not claimed by now does not fly on it */
-            if (DB::table('pireps')->where('user_id', $b->user_id)->where('flight_id', $b->flight_id)->whereNull('deleted_at')
-                ->whereIn('state', [self::IN_PROGRESS, self::PAUSED])->exists()) {
-                continue;
+            $flown = $this->opened((int) $b->user_id, (string) $b->flight_id);
+            if ($flown === false) {
+                continue;   // the flight has begun - what was not claimed by now does not fly on it
+            }
+            $b->flown = $flown;   // the aircraft it was opened with in ACARS, when it stands at the gate
+            if ($this->left((int) $b->user_id, (string) $b->flight_id, $gw, $arr)) {
+                $this->report['left']++;
+                continue;   // the site carries freight on this booking by rules of its own
             }
             $pieces = $this->waitingAt($gw);
             if (!$pieces) {
@@ -445,6 +482,9 @@ class Freight
                 if ($p['kg'] > $this->room($b)) {
                     continue;   // no room for it on this flight - it waits for the next one
                 }
+                if ($this->left((int) $b->user_id, (string) $b->flight_id, $gw, $arr, $p)) {
+                    continue;   // 1.0.4: the site keeps this piece for a program of its own
+                }
                 $row = [
                     'state' => Lot::WAITING, 'want' => Lot::CLAIMED,
                     'shipment_id' => $p['id'], 'from_va' => $p['from'] !== '' ? $p['from'] : null, 'carrier_va' => null,
@@ -470,6 +510,57 @@ class Freight
         }
     }
 
+    /** The event a site with freight rules of its own listens to (1.0.4). */
+    public const ASKS = 'interlinebridge.booking';
+
+    /** A listener of ASKS failed: said in the log once in ten minutes, not at every booking and every page. */
+    public const ASK_FAILED = 'interlinebridge.booking.failed';
+
+    public const ASK_FAILED_TTL = 600;
+
+    /**
+     * 1.0.4: is this booking - or this piece on this booking - left to the site's own freight rules. A site that
+     * carries freight by rules of its own (contracts, charters) keeps a booking for itself with a listener of the
+     * event "interlinebridge.booking" that answers false. The listener is given an object: user_id, flight_id, dpt,
+     * arr, and shipment and kg - null when the module asks about the booking as a whole, the ID of the shipment on the
+     * Bridge and its weight when the module is about to take that very piece for the booking (or to take it up
+     * again). Every listener is asked, and one "false" is enough. Nobody listens - everything is the module's, as
+     * before 1.0.4. A listener that fails - the booking is left alone in this run: a claim made by two programs at
+     * once is worse than a claim made an hour later.
+     */
+    public function left(int $userId, string $flightId, string $dpt, string $arr, ?array $piece = null): bool
+    {
+        try {
+            $asked = (object) [
+                'user_id' => $userId, 'flight_id' => $flightId, 'dpt' => strtoupper($dpt), 'arr' => strtoupper($arr),
+                'shipment' => $piece === null ? null : (string) ($piece['id'] ?? ''), 'kg' => $piece === null ? null : (int) ($piece['kg'] ?? 0),
+            ];
+            $events = Event::getFacadeRoot();
+            if (!is_object($events) || !method_exists($events, 'getListeners')) {
+                return Event::until(self::ASKS, [$asked]) === false;   // not the dispatcher of Laravel: its own way of asking
+            }
+            foreach ($events->getListeners(self::ASKS) as $listener) {
+                if ($listener(self::ASKS, [clone $asked]) === false) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (\Throwable $e) {
+            $said = false;
+            try {
+                $said = !Cache::add(self::ASK_FAILED, 1, self::ASK_FAILED_TTL);
+            } catch (\Throwable $x) {
+                /* no cache - the log is told every time */
+            }
+            if (!$said) {
+                $this->log('warning', 'a listener of '.self::ASKS.' failed, the bookings it was asked about are left alone: '.mb_substr($e->getMessage(), 0, 160));
+            }
+
+            return true;
+        }
+    }
+
     /** Does a flight of this type carry partner freight, by the choice of the administrator. */
     public function carries($flightType): bool
     {
@@ -480,11 +571,47 @@ class Freight
         return in_array(is_string($flightType) ? strtoupper(trim($flightType)) : '', self::CARGO_TYPES, true);
     }
 
-    /** Kilograms of partner freight this booking can still take. */
+    /** A flight opened in ACARS stands at the gate for no longer than this many seconds: within the ten minutes underWay() allows. */
+    public const GATE = 480;
+
+    /** The statuses of a report before the aircraft moves, as phpVMS names them: initiated, scheduled, boarding, ready to start. */
+    public const AT_GATE = ['INI', 'SCH', 'BST', 'RDT'];
+
+    /**
+     * 1.0.4: is this booking being flown. Null - no report of it is under way; the aircraft of the report (0 - it names
+     * none) - the flight has only just been opened in ACARS and stands at the gate: it is loaded now, and the aircraft
+     * is known for certain, also when neither the booking nor a plan named one; false - it has begun. An ACARS that
+     * never tells its status leaves the report "initiated" all the way: so the gate is a matter of minutes, too.
+     */
+    protected function opened(int $userId, string $flightId): int|false|null
+    {
+        $reports = DB::table('pireps')->where('user_id', $userId)->where('flight_id', $flightId)->whereNull('deleted_at')
+            ->whereIn('state', [self::IN_PROGRESS, self::PAUSED])->orderByDesc('created_at')->limit(5)->get(['state', 'status', 'aircraft_id', 'created_at']);
+        if ($reports->isEmpty()) {
+            return null;
+        }
+        $since = Carbon::now('UTC')->subSeconds(self::GATE);
+        foreach ($reports as $p) {
+            if ((int) $p->state !== self::IN_PROGRESS || !in_array((string) $p->status, self::AT_GATE, true)
+                || !$p->created_at || Carbon::parse($p->created_at, 'UTC')->lt($since)) {
+                return false;
+            }
+        }
+
+        return (int) $reports->first()->aircraft_id;
+    }
+
+    /**
+     * Kilograms of partner freight this booking can still take: by the aircraft it was opened with in ACARS, else the
+     * aircraft of the booking, else the aircraft of the SimBrief plan, else the smallest hold among those that may fly it.
+     */
     protected function room(object $b): int
     {
         $held = (int) Lot::whereIn('state', Lot::HELD)->where('user_id', $b->user_id)->where('flight_id', $b->flight_id)->sum('kg');
-        $cap = $b->aircraft_id ? $this->holdOf((string) $b->flight_id, (int) $b->airline_id, (int) $b->aircraft_id) : $this->planHold((int) $b->user_id, (string) $b->flight_id, (int) $b->airline_id);
+        $cap = !empty($b->flown) ? $this->holdOf((string) $b->flight_id, (int) $b->airline_id, (int) $b->flown) : null;
+        if ($cap === null) {
+            $cap = $b->aircraft_id ? $this->holdOf((string) $b->flight_id, (int) $b->airline_id, (int) $b->aircraft_id) : $this->planHold((int) $b->user_id, (string) $b->flight_id, (int) $b->airline_id);
+        }
         if (!$b->aircraft_id && $cap === null) {
             $cap = $this->holdOf((string) $b->flight_id, (int) $b->airline_id);
         }
@@ -737,13 +864,14 @@ class Freight
             $reports = DB::table('pireps')->where('user_id', $lot->user_id)->where('state', self::ACCEPTED)->whereNull('deleted_at')
                 ->where('dpt_airport_id', $lot->at)->whereRaw('COALESCE(submitted_at, created_at) > ?', [$since->format('Y-m-d H:i:s')])
                 ->orderByRaw('COALESCE(submitted_at, created_at)')->limit(20)
-                ->get(['id', 'flight_id', 'arr_airport_id', DB::raw('COALESCE(submitted_at, created_at) as flown')]);
+                ->get(['id', 'flight_id', 'arr_airport_id', 'alt_airport_id', 'notes', DB::raw('COALESCE(submitted_at, created_at) as flown')]);
             foreach ($reports as $p) {
                 $arr = strtoupper((string) $p->arr_airport_id);
                 if ($arr === '' || strcasecmp($arr, (string) $lot->at) === 0) {
                     continue;
                 }
-                if (((string) $p->flight_id !== '' && (string) $p->flight_id === (string) $lot->flight_id) || in_array($arr, $stops, true)) {
+                if (((string) $p->flight_id !== '' && (string) $p->flight_id === (string) $lot->flight_id) || in_array($arr, $stops, true)
+                    || $this->divertedWith($p, $stops)) {
                     $hit = $p;
                     break;
                 }
@@ -767,6 +895,26 @@ class Freight
             $lot->save();
             $this->report['moved']++;
         }
+    }
+
+    /**
+     * 1.0.4: is a report the flight of this piece that ended at an alternate. phpVMS, when it handles a diversion,
+     * takes the flight off the report: such a report was not known for the flight of the piece, the piece stayed
+     * written at its gateway and the claim was given back - while the freight was on board. A report carries the piece
+     * to the alternate when the programs say it is a diversion (Support\Diversion) and it was going to an airport
+     * the piece flies to.
+     */
+    protected function divertedWith(object $p, array $stops): bool
+    {
+        $field = null;
+        try {
+            $field = DB::table('pirep_field_values')->where('pirep_id', $p->id)->where('slug', Diversion::FIELD)->value('value');
+        } catch (\Throwable $e) {
+            /* the fields of the report cannot be read - the note of phpVMS still says what it says */
+        }
+        $planned = Diversion::planned($p, $field === null ? null : (string) $field);
+
+        return $planned !== null && in_array($planned, $stops, true);
     }
 
     /** Is there still a booking or a flight under way for a piece that stands at its gateway. */
@@ -1069,6 +1217,14 @@ class Freight
                 $lot->seen_at = $now;
                 $lot->save();
             } elseif ($lot->want === null && ($lot->state === Lot::LOST || $lot->claimed_at === null)) {
+                if ($this->left((int) $lot->user_id, (string) $lot->flight_id, (string) $lot->gateway, (string) $lot->dest, $p)) {
+                    /* 1.0.4: our airline holds it - through a program of the site itself, not through this lot.
+                       Written down for the lists like any piece the module did not take, and never handled */
+                    if ($hand) {
+                        $this->byHand($p, $now, Lot::CLAIMED);
+                    }
+                    continue;
+                }
                 /* the Bridge holds it for us, the site thought it did not (an answer that got lost on the way).
                    A piece the site gave back after a confirmed claim is not taken up again: the list may lag. */
                 $lot->state = Lot::CLAIMED;
@@ -1602,6 +1758,7 @@ class Freight
                 $d = $this->deadline($lot);
 
                 return [
+                    'id' => (string) $lot->shipment_id,
                     'what' => (string) $lot->what, 'note' => (string) $lot->note, 'kg' => (int) $lot->kg, 'lb' => (int) $lot->lb, 'pcs' => (int) $lot->pcs,
                     'shc' => $lot->shcList(), 'from' => (string) $lot->from_va, 'at' => (string) $lot->at, 'gateway' => (string) $lot->gateway,
                     'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
@@ -1636,6 +1793,7 @@ class Freight
 
         return Lot::where('state', Lot::DELIVERED)->orderByDesc('delivered_at')->orderByDesc('id')->limit(max(1, min(100, $limit)))->get()
             ->map(fn ($lot) => [
+                'id' => (string) $lot->shipment_id,
                 'what' => (string) $lot->what, 'kg' => (int) $lot->kg, 'lb' => (int) $lot->lb, 'pcs' => (int) $lot->pcs, 'shc' => $lot->shcList(),
                 'from' => (string) $lot->from_va, 'gateway' => (string) $lot->gateway, 'dest' => (string) $lot->dest, 'dest_name' => (string) $lot->dest_name,
                 'delivered_at' => $lot->delivered_at ? $lot->delivered_at->getTimestamp() : null,

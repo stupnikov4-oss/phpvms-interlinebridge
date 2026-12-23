@@ -4,6 +4,7 @@ namespace Modules\InterlineBridge\Services;
 
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Modules\InterlineBridge\Models\Lot;
 use Modules\InterlineBridge\Support\Meta;
 
@@ -153,7 +154,8 @@ class Pages
                 }
             }
             $auto = $this->settings->on('claim');
-            $served = $auto && $this->served($flight, $gw, $arr);
+            /* 1.0.4: a booking the site keeps for its own freight rules is not spoken for here */
+            $served = $auto && $this->served($flight, $gw, $arr) && !$this->freight->left((int) $user->id, $fid, $gw, $arr);
             if (!$pieces && !$served && !$lost) {
                 return null;
             }
@@ -288,6 +290,8 @@ class Pages
      * [
      *   'on' => true,           the connection to the Bridge is on
      *   'auto' => true,         a booking takes the freight by itself
+     *   'rules' => false,       1.0.4: the site has freight rules of its own (a listener of Freight::ASKS) - with "claim" off
+     *                           the page does not say for them that no freight is taken
      *   'member' => ['code' => 'ABC', 'name' => '...'],   our airline on the Bridge ('' - not known)
      *   'hours' => 168, 'hours_words' => '7 days',        our give-back time, or null and ''
      *   'gateway' => 'PANC',    the gateway this page is of; null - the page of all of them
@@ -333,7 +337,7 @@ class Pages
     {
         $zero = ['n' => 0, 'pcs' => 0, 'kg' => 0, 'lb' => 0];
         $out = [
-            'on' => false, 'auto' => false, 'member' => ['code' => '', 'name' => ''], 'hours' => null, 'hours_words' => '',
+            'on' => false, 'auto' => false, 'rules' => false, 'member' => ['code' => '', 'name' => ''], 'hours' => null, 'hours_words' => '',
             'gateway' => null, 'unknown' => '', 'all' => false, 'network' => 0, 'gateways_n' => 0,
             'gateways' => [], 'mine' => [], 'lost' => [], 'lately' => [],
             'names' => false, 'claimed' => [], 'claimed_sum' => $zero, 'claimed_more' => 0,
@@ -342,6 +346,7 @@ class Pages
         try {
             $out['on'] = $this->settings->on('enabled');
             $out['auto'] = $this->settings->on('claim');
+            $out['rules'] = Event::hasListeners(Freight::ASKS);
             $me = $this->settings->identity();
             if ($me !== null) {
                 $out['member'] = ['code' => $me['code'], 'name' => $me['name'] !== '' ? $me['name'] : $this->net->memberName($me['code'])];
@@ -531,6 +536,7 @@ class Pages
         /* a flight the site knows no more: the number of the report that brought the piece */
         $flown = $this->reportIdents(array_column(array_filter($done, fn ($p) => !isset($idents[(string) $p['flight_id']])), 'pirep_id'));
         $who = $out['names'] ? $this->pilots(array_column($rows, 'user_id')) : [];
+        $taken = $this->taken(array_column(array_filter($rows, fn ($p) => !empty($p['hand'])), 'id'));
         foreach ($held['rows'] as $p) {
             $dest = strtoupper((string) $p['dest']);
             $gate = strtoupper((string) $p['gateway']);
@@ -545,7 +551,7 @@ class Pages
                 'due' => self::due(self::moment($p['fly_by'] ?? null)),
                 'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
                 'pilot' => $who[(int) $p['user_id']] ?? $this->handPilot($p, $out['names']),
-                'hand' => (bool) ($p['hand'] ?? false),
+                'hand' => (bool) ($p['hand'] ?? false), 'taken' => $taken[(string) $p['id']] ?? '',
             ];
         }
         foreach ($done as $p) {
@@ -558,8 +564,37 @@ class Pages
                 'flight' => $idents[(string) $p['flight_id']] ?? ($flown[(string) $p['pirep_id']] ?? (string) ($p['hand_flight'] ?? '')), 'flight_id' => (string) $p['flight_id'],
                 'mine' => $uid > 0 && (int) $p['user_id'] === $uid,
                 'pilot' => $who[(int) $p['user_id']] ?? $this->handPilot($p, $out['names']),
-                'hand' => (bool) ($p['hand'] ?? false),
+                'hand' => (bool) ($p['hand'] ?? false), 'taken' => $taken[(string) $p['id']] ?? '',
             ];
+        }
+
+        return $out;
+    }
+
+    /** The event that asks a site with freight rules of its own which pieces are its own programs' (1.0.4). */
+    public const TAKEN = 'interlinebridge.taken';
+
+    /**
+     * 1.0.4: a piece the module did not take itself was taken on the Bridge - or by another program of this very site
+     * (contracts, charters). A listener of "interlinebridge.taken" is given the IDs of such pieces in the lists and
+     * answers with a few words for those it knows: ['PAC-123' => 'on a contract']. The lists then say these words
+     * instead of "claimed on the Bridge". Asked once a page; a listener that fails changes nothing.
+     */
+    protected function taken(array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('strval', $ids), fn ($id) => $id !== '')));
+        $out = [];
+        try {
+            foreach ($ids ? (array) Event::dispatch(self::TAKEN, [$ids]) : [] as $said) {
+                foreach (is_array($said) ? $said : [] as $id => $words) {
+                    $words = is_string($words) ? trim((string) preg_replace('/\s+/', ' ', strip_tags($words))) : '';
+                    if ($words !== '' && in_array((string) $id, $ids, true)) {
+                        $out[(string) $id] ??= mb_substr($words, 0, 40);
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            /* the lists say what they say without a listener */
         }
 
         return $out;
