@@ -266,7 +266,7 @@
               <div class="radio"><label><input type="radio" name="pilot_interface" value="full" @if(($d['pilot_interface'] ?? 'full') === 'full') checked @endif> Full visibility</label></div>
               <p class="ib-note">Show the freight board, shipment details, and flight and booking indicators.</p>
               <div class="radio"><label><input type="radio" name="pilot_interface" value="summary" @if(($d['pilot_interface'] ?? 'full') === 'summary') checked @endif> Flight summary only</label></div>
-              <p class="ib-note">Show only confirmed reserved cargo weight in the flight and booking blocks.</p>
+              <p class="ib-note">Show confirmed reserved cargo weight and the earliest known fly-by deadline in the flight and booking blocks.</p>
               <div class="radio"><label><input type="radio" name="pilot_interface" value="background" @if(($d['pilot_interface'] ?? 'full') === 'background') checked @endif> Background operation</label></div>
               <p class="ib-note">Hide pilot-facing Interline freight pages and blocks. All three modes leave automatic freight processing and normal flight planning unchanged.</p>
             </div>

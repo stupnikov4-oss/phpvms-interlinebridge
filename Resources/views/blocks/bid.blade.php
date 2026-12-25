@@ -10,7 +10,11 @@
   data- attributes: keep them.
 --}}
 @if(is_array($ibSummary ?? null))
-<span class="ib-summary" style="display: inline-block; margin: 0 .4rem .35rem 0; padding: .1em .65em; border-radius: 1em; font-size: .85em; border: 1px solid rgba(127, 127, 127, .45);">Interline freight reserved: {{ number_format($ibSummary['lb']) }} lb ({{ number_format($ibSummary['kg']) }} kg)</span>
+<span class="ib-summary" style="display: inline-block; margin: 0 .4rem .35rem 0; padding: .1em .65em; border-radius: 1em; font-size: .85em; border: 1px solid rgba(127, 127, 127, .45);">Interline freight reserved: {{ number_format($ibSummary['lb']) }} lb ({{ number_format($ibSummary['kg']) }} kg)@php $due = \Modules\InterlineBridge\Services\Pages::due($ibSummary['fly_by']); @endphp
+  @if($due)
+    <br>{{ $ibSummary['deadline_missing'] ? 'Earliest known fly-by deadline:' : 'Fly by:' }} <time datetime="{{ $due['iso'] }}">{{ $due['at'] }}</time>
+  @endif
+</span>
 @elseif(is_array($ib ?? null))
 @php
   $__ibLevel = ob_get_level();

@@ -23,7 +23,7 @@ use Modules\InterlineBridge\Support\Meta;
  *   share     percent of the cargo capacity of the aircraft partner freight may take on one flight.
  *
  * What the pages show (it talks to nobody, so it holds with the connection off and on a copy of the site too):
- *   pilot_interface  full (the existing pages and blocks), summary (confirmed reserved weight only), or
+ *   pilot_interface  full (the existing pages and blocks), summary (confirmed reserved weight and fly-by time), or
  *                    background (no pilot freight interface). This setting never changes freight processing.
  *   names     the page of the pilots names the pilot beside the freight the airline carries and has delivered -
  *             his pilot ID and his name the way phpVMS shows it to other pilots. Off - the flight is named,

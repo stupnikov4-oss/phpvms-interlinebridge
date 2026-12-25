@@ -86,7 +86,7 @@ class Pages
 
     protected static ?int $lostFor = null;
 
-    /** Confirmed, managed freight weights by pilot and flight, cached only on this request's Pages instance. */
+    /** Confirmed freight summaries by pilot and flight, cached only on this request's Pages instance. */
     protected array $pilotSummary = [];
 
     /** Seconds without an hourly run after which the health check says the cron of phpVMS does not seem to run. */
@@ -272,7 +272,7 @@ class Pages
         }
     }
 
-    /** Summary mode: only locally confirmed reservations, without a pending release or delivery. No shipment details. */
+    /** Confirmed reserved weight and earliest known fly-by time, without a pending release or delivery. */
     public function summaryForFlight($user, $flight): ?array
     {
         try {
@@ -282,16 +282,27 @@ class Pages
                 return null;
             }
             if (!array_key_exists($uid, $this->pilotSummary)) {
-                $weights = [];
-                foreach (Lot::managed()->where('user_id', $uid)->where('state', Lot::CLAIMED)->whereNull('want')
-                    ->whereNotNull('flight_id')->selectRaw('flight_id, SUM(lb) AS lb, SUM(kg) AS kg')->groupBy('flight_id')->get() as $row) {
-                    $weights[(string) $row->flight_id] = ['lb' => (int) $row->lb, 'kg' => (int) $row->kg];
+                $summaries = [];
+                $lots = Lot::managed()->where('user_id', $uid)->where('state', Lot::CLAIMED)->whereNull('want')
+                    ->whereNotNull('flight_id')->select('flight_id', 'lb', 'kg', 'shipment_id', 'state', 'want', 'claimed_at');
+                foreach ($lots->cursor() as $lot) {
+                    $flightId = (string) $lot->flight_id;
+                    $sum = $summaries[$flightId] ?? ['lb' => 0, 'kg' => 0, 'fly_by' => null, 'deadline_missing' => false];
+                    $sum['lb'] += (int) $lot->lb;
+                    $sum['kg'] += (int) $lot->kg;
+                    $at = self::moment($this->freight->deadline($lot)['at']);
+                    if ($at === null) {
+                        $sum['deadline_missing'] = true;
+                    } elseif ($sum['fly_by'] === null || $at < $sum['fly_by']) {
+                        $sum['fly_by'] = $at;
+                    }
+                    $summaries[$flightId] = $sum;
                 }
-                $this->pilotSummary[$uid] = $weights;
+                $this->pilotSummary[$uid] = $summaries;
             }
-            $weight = $this->pilotSummary[$uid][$fid] ?? null;
+            $summary = $this->pilotSummary[$uid][$fid] ?? null;
 
-            return $weight && ($weight['lb'] > 0 || $weight['kg'] > 0) ? $weight : null;
+            return $summary && ($summary['lb'] > 0 || $summary['kg'] > 0) ? $summary : null;
         } catch (\Throwable $e) {
             return null;
         }
