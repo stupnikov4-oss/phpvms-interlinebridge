@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.1.0 - 2026-12-26
+
+The administrator chooses how much of the partner freight the pilots see. Written by thunder175 (pull request #4).
+
+- New on the administrator's page: Pilot interface, with three choices.
+  - Full visibility (the default): as before - the page Interline freight, its entry in the menu, and the detailed
+    blocks on the page of a flight and in the bookings.
+  - Flight summary only: one line in the two blocks, with the reserved weight and the time to fly it by. The pilots have
+    no page Interline freight and no entry in the menu.
+  - Background operation: the pilots see nothing of the module.
+- In every mode the site takes, delivers and gives back freight as before, and an administrator can still open the page
+  Interline freight. A change of mode sends nothing to the Bridge.
+- The time in the summary is the earliest time the Bridge takes one of the confirmed pieces back, in UTC. When a piece
+  has no known time, the line says "Earliest known fly-by deadline"; when none has one, it shows the weight alone.
+- The two lines in your theme stay as they are: the blocks follow the choice.
+- A site that is updated stays at Full visibility until an administrator changes it.
+- No change of the database. To update from 1.0.x: delete the module in Admin - Modules WITHOUT "Remove all data",
+  then upload the new zip. The key, the settings and the freight stay.
+
 ## 1.0.4 - 2026-12-23
 
 The aircraft chosen after the booking counts at once (issue #2), diversions phpVMS handles itself, and sites that also
