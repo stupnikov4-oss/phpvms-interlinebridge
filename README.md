@@ -90,6 +90,7 @@ administrator. Freight is not taken yet: that is the next switch.
 | Flights that carry partner freight | **Cargo flights only** (phpVMS flight types F, A, H, M, Q, R, L) or **every flight whose aircraft has a cargo hold**. |
 | Airlines that carry partner freight | Tick the airlines of your site that take part. None ticked: all of them. |
 | Share of the cargo hold | Partner freight may take up to this share of the cargo capacity of the aircraft (10 to 100 %, default 75 %; a box and a slider). A share you saved on this page stays as it is when you update. |
+| Pilot interface | **Full visibility** (default): existing freight board, menu and detailed blocks. **Flight summary only:** optional flight/booking blocks show confirmed reserved weight and the earliest known fly-by deadline; no pilot freight board. **Background operation:** no pilot freight pages, menus or blocks. Automatic claims, delivery, recovery and admin tools are unchanged. Administrators can open the freight board from their admin page in all modes. |
 | Show pilot names in the freight lists | Off (default): the lists of what your airline carries and has delivered name the flight only. On: they also name the pilot - the pilot ID and the name as phpVMS shows it to other pilots (the first name and the first letter of the last name). Only pilots signed in to your site can open that page. |
 
 The cargo capacity is the cargo capacity of the subfleet, or else its largest cargo fare (a number or a percent, as
@@ -108,7 +109,13 @@ Interline freight and at the health check, then switch it on.
 
 ## Show the freight in your theme
 
-The page **Interline freight** works with any theme. The page of a flight and the list of bookings belong to your
+In Full visibility, the page **Interline freight** works with any theme. In Flight summary only and Background operation, ordinary pilots cannot open the board directly; administrators retain access from the admin page. The optional theme blocks obey the selected mode without theme changes. Their summary identifies reserved weight, not a certified or actual aircraft load. The mode does not influence flight planning, load policies, or Bridge requests.
+
+In Flight summary only, the fly-by time is the earliest Bridge give-back time for the confirmed reservations counted in
+the weight. It is shown in UTC and marked as the earliest known deadline if some of those reservations have no time on
+record. When none have a time, the summary shows the weight alone.
+
+The page of a flight and the list of bookings belong to your
 theme, so the module brings two small blocks and you decide where they go: one line each in two files of the
 theme.
 

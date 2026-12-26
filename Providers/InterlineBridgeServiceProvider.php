@@ -34,7 +34,7 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         /* One object of each for the length of a request: the settings and the network are read from the disk
            once, and the counter of requests to the Bridge is one. "scoped" makes that true for a process that
            lives longer than one request as well (a queue worker): Laravel drops the objects between two jobs. */
-        foreach ([Settings::class, BridgeApi::class, Network::class, Freight::class, Lifecycle::class] as $service) {
+        foreach ([Settings::class, BridgeApi::class, Network::class, Freight::class, Lifecycle::class, Pages::class] as $service) {
             method_exists($this->app, 'scoped') ? $this->app->scoped($service) : $this->app->singleton($service);
         }
     }
@@ -76,17 +76,22 @@ class InterlineBridgeServiceProvider extends ServiceProvider
            pilot who is signed in and what he carries. A guest, a failure of any kind: the block is left out and
            the page of the theme opens as it would without it. */
         View::composer([Meta::VIEWS.'::blocks.flight', Meta::VIEWS.'::blocks.bid'], function ($view) {
-            $data = null;
+            $data = $summary = null;
             try {
                 $flight = $view->getData()['flight'] ?? null;
                 if (Auth::check() && is_object($flight)) {
-                    $pages = app(Pages::class);
-                    $data = str_ends_with($view->name(), '.bid') ? $pages->onBid(Auth::user(), $flight) : $pages->forFlight(Auth::user(), $flight);
+                    $mode = app(Settings::class)->pilotInterface();
+                    if ($mode === Settings::PILOT_FULL) {
+                        $pages = app(Pages::class);
+                        $data = str_ends_with($view->name(), '.bid') ? $pages->onBid(Auth::user(), $flight) : $pages->forFlight(Auth::user(), $flight);
+                    } elseif ($mode === Settings::PILOT_SUMMARY) {
+                        $summary = app(Pages::class)->summaryForFlight(Auth::user(), $flight);
+                    }
                 }
             } catch (\Throwable $e) {
-                $data = null;
+                $data = $summary = null;
             }
-            $view->with('ib', $data);
+            $view->with(['ib' => $data, 'ibSummary' => $summary]);
         });
     }
 
@@ -109,7 +114,7 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         });
     }
 
-    /** The entries in the menus of phpVMS: the administrator's always, the pilots' while the connection is on. */
+    /** The admin menu is always available; the pilot freight board menu is shown only in Full visibility. */
     private function bootLinks(): void
     {
         if (!class_exists('App\\Services\\ModuleService')) {
@@ -117,7 +122,8 @@ class InterlineBridgeServiceProvider extends ServiceProvider
         }
         $menu = app('App\\Services\\ModuleService');
         $menu->addAdminLink(Meta::TITLE, '/'.Meta::ADMIN_PREFIX, 'pe-7s-link');
-        if ($this->app->make(Settings::class)->on('enabled')) {
+        $settings = $this->app->make(Settings::class);
+        if ($settings->on('enabled') && $settings->pilotInterface() === Settings::PILOT_FULL) {
             $menu->addFrontendLink('Interline freight', '/'.Meta::PILOT_PREFIX, 'bi bi-box-seam', true);
         }
     }

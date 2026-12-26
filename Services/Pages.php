@@ -86,6 +86,9 @@ class Pages
 
     protected static ?int $lostFor = null;
 
+    /** Confirmed freight summaries by pilot and flight, cached only on this request's Pages instance. */
+    protected array $pilotSummary = [];
+
     /** Seconds without an hourly run after which the health check says the cron of phpVMS does not seem to run. */
     public const CRON_LATE = 10800;
 
@@ -264,6 +267,42 @@ class Pages
             }
 
             return $sum['n'] > 0 || $sum['lost'] > 0 ? $sum : null;
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /** Confirmed reserved weight and earliest known fly-by time, without a pending release or delivery. */
+    public function summaryForFlight($user, $flight): ?array
+    {
+        try {
+            $uid = (int) ($user->id ?? 0);
+            $fid = (string) ($flight->id ?? '');
+            if ($uid <= 0 || $fid === '' || !Lot::ready()) {
+                return null;
+            }
+            if (!array_key_exists($uid, $this->pilotSummary)) {
+                $summaries = [];
+                $lots = Lot::managed()->where('user_id', $uid)->where('state', Lot::CLAIMED)->whereNull('want')
+                    ->whereNotNull('flight_id')->select('flight_id', 'lb', 'kg', 'shipment_id', 'state', 'want', 'claimed_at');
+                foreach ($lots->cursor() as $lot) {
+                    $flightId = (string) $lot->flight_id;
+                    $sum = $summaries[$flightId] ?? ['lb' => 0, 'kg' => 0, 'fly_by' => null, 'deadline_missing' => false];
+                    $sum['lb'] += (int) $lot->lb;
+                    $sum['kg'] += (int) $lot->kg;
+                    $at = self::moment($this->freight->deadline($lot)['at']);
+                    if ($at === null) {
+                        $sum['deadline_missing'] = true;
+                    } elseif ($sum['fly_by'] === null || $at < $sum['fly_by']) {
+                        $sum['fly_by'] = $at;
+                    }
+                    $summaries[$flightId] = $sum;
+                }
+                $this->pilotSummary[$uid] = $summaries;
+            }
+            $summary = $this->pilotSummary[$uid][$fid] ?? null;
+
+            return $summary && ($summary['lb'] > 0 || $summary['kg'] > 0) ? $summary : null;
         } catch (\Throwable $e) {
             return null;
         }
@@ -634,6 +673,7 @@ class Pages
             'last' => $this->lastRequest($s['last_request'] ?? null),
             'airlines' => [], 'site_airlines' => [], 'flights' => (string) ($s['flights'] ?? 'cargo'),
             'saved' => [], 'show' => array_fill_keys(Settings::SHOWS, false), 'file' => (bool) ($s['file'] ?? false),
+            'pilot_interface' => Settings::PILOT_FULL,
             'connection_url' => Meta::CONNECTION_URL, 'bridge_url' => Meta::BRIDGE_URL,
             'giveback' => $this->givebackFacts($s),
             'health' => $this->health(),
@@ -646,6 +686,7 @@ class Pages
             }
             $out['airlines'] = array_values((array) ($all['airlines'] ?? []));
             $out['saved'] = $this->settings->saved();
+            $out['pilot_interface'] = $this->settings->pilotInterface();
             foreach (Settings::SHOWS as $k) {
                 $out['show'][$k] = $this->settings->show($k);
             }
